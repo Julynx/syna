@@ -121,7 +121,7 @@ DEFAULT_SHUTDOWN_GRACE_SECONDS = 10
 WEB_COMMANDS = frozenset({"compact"})
 
 
-def _handle_web_command(record: SessionRecord, data: dict) -> None:
+def _handle_web_command(record: "SessionRecord", data: dict) -> None:
     """Route one web slash command; the worker runs it between turns.
 
     The WEB_COMMANDS whitelist is the authoritative gate for what the
