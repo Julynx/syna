@@ -951,6 +951,13 @@ def parse_and_execute_tools(
             elif exit_code is not None and exit_code != 0:
                 status = "timeout" if exit_code in TIMEOUT_EXIT_CODES else "error"
                 failure_occurred = True
+                if not str(output).strip():
+                    get_logger().warning(
+                        "%s failed with exit code %s but captured no output;"
+                        " the command may not have produced what it should.",
+                        tool_name,
+                        exit_code,
+                    )
             else:
                 status = "ok"
 

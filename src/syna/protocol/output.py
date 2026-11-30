@@ -21,8 +21,14 @@ def strip_ansi_escapes(text: str) -> str:
 
 
 def collapse_progress_lines(text: str) -> str:
-    """Collapse carriage-return progress updates to their last segment."""
-    lines = text.split("\n")
+    """Collapse carriage-return progress updates to their last segment.
+
+    Windows `\r\n` line endings are normalized first: a carriage return
+    immediately before a line feed is a line ending, not a progress
+    update, and collapsing it would erase every line of PowerShell
+    output down to an empty result.
+    """
+    lines = text.replace("\r\n", "\n").split("\n")
     collapsed = (line.rsplit("\r", 1)[-1] if "\r" in line else line for line in lines)
     return "\n".join(collapsed)
 

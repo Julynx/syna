@@ -317,6 +317,11 @@ Normal mode keeps the existing container-backed path. Unleashed mode resolves
 relative paths from the captured launch directory, writes runtime artifacts
 under its `.syna/` directory, uses PowerShell on Windows and `/bin/sh` on
 POSIX, and provides cancellable host command and process-tree helpers.
+Diagnostics land in the log: the resolved host shell path (once per
+process) and each host command's exit code with its captured byte count
+(too few bytes with a failure is what an empty tool result looks like
+from the outside); `parse.py` adds a warning when a failed call
+captured no output at all.
 
 ### `src/syna/permissions.py`
 
@@ -621,7 +626,10 @@ embedded in a result block, so web content cannot forge the framing.
 
 Cleaning and bounded rendering of tool output shown to the model:
 `strip_ansi_escapes`, `collapse_progress_lines` (carriage-return progress
-updates reduce to their last segment), `head_and_tail` (keeps the beginning
+updates reduce to their last segment; Windows `\r\n` line endings are
+normalized first, so a line-ending carriage return is never mistaken for a
+progress update — without that, every line of PowerShell output collapsed
+to an empty result), `head_and_tail` (keeps the beginning
 and end of long output with an explicit omission marker pointing at the
 `saved_to` file), and `bounded_output` (cleaning plus cut plus an explicit
 `(no output)` placeholder for empty results).
@@ -1625,7 +1633,11 @@ the `checkpoints_enabled` setting is turned on in the settings GUI.
 - **Unleashed availability** (`available_for_host()`): checks for host Git.
   `snapshot_host()` and `rollback_host()` use a separate bare Git store in
   the system temporary directory, outside the launch workspace; `.syna/`
-  runtime files are excluded from snapshots. Nested repositories use
+  runtime files are excluded from snapshots. When the launch directory is
+  the user's home (the temporary directory and home both fall inside the
+  workspace) and no outside location is writable, the store falls back to
+  the workspace's own `.syna/rewind-store`, which the snapshot exclusion
+  and the rollback clean both respect. Nested repositories use
   temporary indexes, leaving their own index and HEAD untouched. All host
   snapshot and rollback operations serialize behind one process-global
   lock — a deliberate correctness-first choice (per-workspace locks are a

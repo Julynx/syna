@@ -42,7 +42,7 @@ from pathlib import Path
 from ..config import get_logger
 from ..pod_io import pod_exec
 from ..pod_init import REWIND_SNAP_DIR, REWIND_SNAP_ROOT, init_results_for
-from ..runtime import is_unleashed, workspace_root
+from ..runtime import is_unleashed, runtime_storage_path, workspace_root
 
 TREE_HASH_PATTERN = re.compile(r"[0-9a-f]{40}")
 SNAP_ERROR_MARK = "SNAP_ERROR"
@@ -67,21 +67,41 @@ def available_for_host() -> bool:
     return shutil.which("git") is not None
 
 
-def _host_store_dir(root: Path) -> Path:
-    """Return a stable shadow store outside the host workspace."""
+def _host_store_candidates(root: Path) -> list[Path]:
+    """Shadow store locations, outside the workspace first.
+
+    When the launch directory is the user's home, the temporary
+    directory and the home directory are both inside the workspace, and
+    the workspace's parent (for a home launch, `C:\\Users`) is not
+    writable without elevation. The last candidate therefore lives
+    under the workspace's own `.syna/` runtime directory: snapshots
+    exclude `.syna/` and `git clean` respects that exclusion, so the
+    store is never snapshotted nor deleted.
+    """
     identity = sha256(str(root).encode("utf-8")).hexdigest()[:20]
-    bases = (
-        Path(tempfile.gettempdir()),
-        Path.home(),
-        root.parent,
-    )
-    for base in bases:
+    candidates: list[Path] = []
+    for base in (Path(tempfile.gettempdir()), Path.home(), root.parent):
         candidate = base / ".syna-rewind" / identity
         try:
             candidate.relative_to(root)
         except ValueError:
-            return candidate
-    raise RuntimeError("No shadow-store location exists outside the workspace.")
+            candidates.append(candidate)
+    candidates.append(runtime_storage_path("rewind-store"))
+    return candidates
+
+
+def _resolve_host_store(root: Path) -> Path:
+    """Return the first shadow-store location whose base can be created."""
+    last_error: OSError | None = None
+    for store in _host_store_candidates(root):
+        try:
+            store.parent.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            last_error = exc
+            get_logger().debug("Shadow store location %s unusable: %s", store, exc)
+            continue
+        return store
+    raise RuntimeError("No shadow-store location could be created.") from last_error
 
 
 def _host_git(
@@ -136,9 +156,8 @@ def _host_nested_repositories(root: Path) -> list[Path]:
 
 def _ensure_host_store(root: Path) -> Path:
     """Initialize the shadow repository and exclude Syna runtime data."""
-    store = _host_store_dir(root)
+    store = _resolve_host_store(root)
     if not (store / "HEAD").exists():
-        store.parent.mkdir(parents=True, exist_ok=True)
         result = subprocess.run(
             ["git", "init", "--bare", "--quiet", str(store)],
             stdout=subprocess.PIPE,
@@ -219,7 +238,7 @@ def _rollback_host(tree_hash: str, nested: dict | None = None) -> bool:
         return False
     root = workspace_root()
     try:
-        store = _host_store_dir(root)
+        store = _resolve_host_store(root)
     except Exception:
         get_logger().warning("Host workspace rollback failed", exc_info=True)
         return False

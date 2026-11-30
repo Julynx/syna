@@ -10,6 +10,8 @@ from dataclasses import dataclass
 from hashlib import sha256
 from pathlib import Path
 
+from .config import get_logger
+
 
 @dataclass(frozen=True)
 class RuntimeMode:
@@ -69,15 +71,22 @@ def session_storage_path(runtime_key: object | None, *parts: str) -> Path:
 def host_shell() -> str | None:
     """Resolve the host shell executable, pwsh preferred on Windows."""
     if os.name == "nt":
-        return shutil.which("pwsh") or shutil.which("powershell.exe")
+        shell = shutil.which("pwsh") or shutil.which("powershell.exe")
+        global _host_shell_logged
+        if shell and not _host_shell_logged:
+            _host_shell_logged = True
+            get_logger().info("Host shell resolved to %s.", shell)
+        return shell
     return "/bin/sh"
+
+
+_host_shell_logged = False
 
 
 def host_shell_is_legacy_powershell() -> bool:
     """Whether Windows commands run on PowerShell 5.1, which lacks `&&`."""
-    if os.name != "nt":
-        return False
-    return shutil.which("pwsh") is None and shutil.which("powershell.exe") is not None
+    shell = host_shell()
+    return bool(shell) and Path(shell).name.lower() == "powershell.exe"
 
 
 def host_shell_argv(command: str) -> list[str]:
@@ -128,6 +137,12 @@ def run_host_command(
     while True:
         try:
             output, _ = process.communicate(timeout=0.2)
+            get_logger().info(
+                "Host command exited with %s (%s bytes captured): %.80s",
+                process.returncode,
+                len(output or b""),
+                command,
+            )
             return subprocess.CompletedProcess(argv, process.returncode, output)
         except subprocess.TimeoutExpired:
             cancel_event = get_cancel_event()

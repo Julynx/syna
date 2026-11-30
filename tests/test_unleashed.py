@@ -289,6 +289,35 @@ def test_host_workspace_checkpoint_restores_nested_repositories():
         assert head.strip()
 
 
+def test_host_rewind_store_falls_back_when_the_primary_is_unusable(monkeypatch):
+    """A home-directory workspace keeps working checkpoints via .syna."""
+    if not rewind.available_for_host():
+        return
+    with (
+        tempfile.TemporaryDirectory(prefix="syna-unleashed-rewind-fb-") as root,
+        unleashed_mode(root),
+    ):
+        blocked = Path(root) / "blocked"
+        blocked.write_text("not a directory", encoding="utf-8")
+        unusable = blocked / "store"
+        monkeypatch.setattr(
+            rewind,
+            "_host_store_candidates",
+            lambda _root: [unusable, rewind.runtime_storage_path("rewind-store")],
+        )
+        workspace = Path(root)
+        tracked = workspace / "report.txt"
+        tracked.write_text("before\n", encoding="utf-8")
+        snapshot = rewind.snapshot_host()
+        assert snapshot is not None
+        store = workspace / ".syna" / "rewind-store"
+        assert (store / "HEAD").is_file()
+        tracked.write_text("after\n", encoding="utf-8")
+        assert rewind.rollback_host(snapshot["tree"], snapshot["nested"])
+        assert tracked.read_text(encoding="utf-8") == "before\n"
+        assert (store / "HEAD").is_file()
+
+
 def test_host_prompt_and_schemas_have_no_pod_or_environment_references():
     """Unleashed model-facing prompts and tool descriptions describe the host."""
     with unleashed_mode():
@@ -341,6 +370,32 @@ def test_host_shell_is_native_to_the_platform():
             assert "does not support `&&`" in " ".join(shell_argv)
     else:
         assert shell_argv[:2] == ["/bin/sh", "-c"]
+
+
+def test_windows_command_output_survives_the_model_view():
+    """PowerShell `\r\n` output is not collapsed into an empty result.
+
+    The failure behind this test: every PowerShell line ends in a
+    carriage return, and the progress-line collapser treated that as a
+    progress update, erasing the whole output to "(no output)" while
+    the saved file kept the full text.
+    """
+    from syna.protocol.output import bounded_output
+
+    raw = (
+        "\x1b[31;1mtouch: \x1b[31;1mThe term 'touch' is not recognized"
+        " as a name of a cmdlet.\x1b[0m\r\n"
+        "\x1b[31;1mCheck the spelling of the name.\x1b[0m\r\n"
+    )
+    bounded = bounded_output(raw, 40000, "saved-to-path")
+    assert "touch: " in bounded
+    assert "Check the spelling" in bounded
+    assert "(no output)" not in bounded
+    assert "\x1b" not in bounded
+    assert "\r" not in bounded
+
+    progress = "Downloading 50%\rDownloading 75%\rDone\r\ncomplete\n"
+    assert bounded_output(progress, 40000, None) == "Done\ncomplete\n"
 
 
 def test_host_artifact_paths_are_namespaced_per_session():
@@ -417,8 +472,10 @@ def main():
             test_host_watcher_cap_kills_the_process,
             test_host_workspace_checkpoint_restores_files,
             test_host_workspace_checkpoint_restores_nested_repositories,
+            test_host_rewind_store_falls_back_when_the_primary_is_unusable,
             test_host_prompt_and_schemas_have_no_pod_or_environment_references,
             test_host_shell_is_native_to_the_platform,
+            test_windows_command_output_survives_the_model_view,
             test_host_artifact_paths_are_namespaced_per_session,
             test_unleashed_setup_does_not_require_a_container_engine,
             test_host_images_can_be_served_from_the_workspace,
