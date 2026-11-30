@@ -63,8 +63,15 @@ def available_for(container) -> bool:
 
 
 def available_for_host() -> bool:
-    """Whether host-side workspace checkpoints can run with installed Git."""
-    return shutil.which("git") is not None
+    """Whether host-side workspace checkpoints can run with installed Git.
+
+    Disabled while running unleashed: the workspace is the launch
+    directory, so a "Messages & workspace" rollback rewrites and
+    deletes across it — catastrophic when that directory is the user's
+    home. Checkpoints stay available in container mode, where the pod
+    bounds the blast radius.
+    """
+    return not is_unleashed() and shutil.which("git") is not None
 
 
 def _host_store_candidates(root: Path) -> list[Path]:

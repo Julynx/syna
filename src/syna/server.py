@@ -1872,9 +1872,13 @@ def get_settings():
                 "image_generation_enabled",
                 defaults["image_generation_enabled"],
             ),
-            "checkpoints_enabled": runtime_cfg.get(
-                "checkpoints_enabled",
-                defaults["checkpoints_enabled"],
+            "checkpoints_enabled": (
+                False
+                if is_unleashed()
+                else runtime_cfg.get(
+                    "checkpoints_enabled",
+                    defaults["checkpoints_enabled"],
+                )
             ),
             "tool_permissions": load_tool_permissions(),
         },
@@ -1898,6 +1902,15 @@ async def save_settings(request: SettingsUpdateRequest):
 
     env_data = request.env
     config_updates = dict(request.config)
+    if is_unleashed() and config_updates.get("checkpoints_enabled"):
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                "Checkpoints are unavailable while running unleashed:"
+                " a workspace rewind would revert and delete files across"
+                " the launch directory."
+            ),
+        )
     if "tool_permissions" in config_updates:
         try:
             config_updates["tool_permissions"] = normalize_tool_permissions(

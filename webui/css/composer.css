@@ -516,6 +516,17 @@ footer {
   border-color: var(--accent, #818cf8);
 }
 
+.settings-input:disabled,
+.settings-select:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.settings-row-disabled .settings-label {
+  color: var(--muted);
+  cursor: not-allowed;
+}
+
 .settings-details {
   border: 1px solid var(--border, rgba(255, 255, 255, 0.08));
   border-radius: 12px;

@@ -213,8 +213,27 @@ def test_host_watcher_cap_kills_the_process(monkeypatch):
             set_runtime_key(None)
 
 
-def test_host_workspace_checkpoint_restores_files():
+def test_unleashed_mode_disables_host_rewind():
+    """Unleashed rewinds are off: a rollback would touch the launch directory."""
+    if not rewind.available_for_host():
+        raise AssertionError("rewind must be disabled while running unleashed")
+    with (
+        tempfile.TemporaryDirectory(prefix="syna-unleashed-rewind-off-") as root,
+        unleashed_mode(root),
+    ):
+        assert not rewind.available_for_host()
+        assert rewind.snapshot_host() is None
+        assert rewind.rollback_host("0" * 40) is False
+
+
+def _with_rewind_gate_open(monkeypatch):
+    """Open the disabled-unleashed rewind gate to cover the machinery."""
+    monkeypatch.setattr(rewind, "available_for_host", lambda: True)
+
+
+def test_host_workspace_checkpoint_restores_files(monkeypatch):
     """Host checkpoints restore workspace files without touching user Git."""
+    _with_rewind_gate_open(monkeypatch)
     if not rewind.available_for_host():
         return
     with (
@@ -233,8 +252,9 @@ def test_host_workspace_checkpoint_restores_files():
         assert not (workspace / "new.txt").exists()
 
 
-def test_host_workspace_checkpoint_restores_nested_repositories():
+def test_host_workspace_checkpoint_restores_nested_repositories(monkeypatch):
     """Host checkpoints revert nested repo files but keep their Git store."""
+    _with_rewind_gate_open(monkeypatch)
     if not rewind.available_for_host():
         return
     with (
@@ -291,6 +311,7 @@ def test_host_workspace_checkpoint_restores_nested_repositories():
 
 def test_host_rewind_store_falls_back_when_the_primary_is_unusable(monkeypatch):
     """A home-directory workspace keeps working checkpoints via .syna."""
+    _with_rewind_gate_open(monkeypatch)
     if not rewind.available_for_host():
         return
     with (
@@ -462,6 +483,33 @@ def test_host_images_can_be_served_from_the_workspace():
                 server._sessions[client_id] = previous
 
 
+def test_unleashed_settings_disable_checkpoints(monkeypatch):
+    """Settings report checkpoints off and refuse to enable them."""
+    import asyncio
+
+    from syna import server
+
+    with unleashed_mode():
+        monkeypatch.setattr(
+            server,
+            "load_config",
+            lambda: {"checkpoints_enabled": True},
+        )
+        settings = server.get_settings()
+        assert settings["config"]["checkpoints_enabled"] is False
+
+        request = server.SettingsUpdateRequest(
+            env={}, config={"checkpoints_enabled": True}
+        )
+        try:
+            asyncio.run(server.save_settings(request))
+        except server.HTTPException as exc:
+            assert exc.status_code == 400
+            assert "unleashed" in exc.detail
+        else:
+            raise AssertionError("Enabling checkpoints in unleashed mode was accepted.")
+
+
 def main():
     """Run the unleashed-mode test suite."""
     run_suite(
@@ -478,6 +526,8 @@ def main():
             test_windows_command_output_survives_the_model_view,
             test_host_artifact_paths_are_namespaced_per_session,
             test_unleashed_setup_does_not_require_a_container_engine,
+            test_unleashed_mode_disables_host_rewind,
+            test_unleashed_settings_disable_checkpoints,
             test_host_images_can_be_served_from_the_workspace,
         ]
     )

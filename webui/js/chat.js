@@ -2684,6 +2684,7 @@ async function openSettingsModal() {
     placeholder = "",
     allowRestore = true,
     defaultOptionValue,
+    disabled = false,
     onChange,
   }) => {
     const row = document.createElement("div");
@@ -2731,6 +2732,10 @@ async function openSettingsModal() {
         control.appendChild(optEl);
       }
       control.value = value;
+      if (disabled) {
+        control.disabled = true;
+        row.classList.add("settings-row-disabled");
+      }
       control.addEventListener("change", (e) => {
         onChange(e.target.value);
         dirtyCheck();
@@ -2744,6 +2749,10 @@ async function openSettingsModal() {
       if (hasDefault) control.placeholder = `${defaultValue} (Default)`;
       else if (placeholder) control.placeholder = placeholder;
       if (desc) control.title = desc;
+      if (disabled) {
+        control.disabled = true;
+        row.classList.add("settings-row-disabled");
+      }
       control.addEventListener("input", (e) => {
         onChange(e.target.value);
         dirtyCheck();
@@ -3056,11 +3065,15 @@ async function openSettingsModal() {
   ];
   const { row: checkRow } = createField({
     label: "Enable checkpoints",
-    desc: "Snapshot the workspace before each message so it can be rewound to.",
-    value: config.checkpoints_enabled ? "on" : "off",
+    desc: UNLEASHED
+      ? "Unavailable while running unleashed: a workspace rewind would" +
+        " revert and delete files across the launch directory."
+      : "Snapshot the workspace before each message so it can be rewound to.",
+    value: !UNLEASHED && config.checkpoints_enabled ? "on" : "off",
     defaultValue: "off",
     isSelect: true,
     options: checkOpts,
+    disabled: UNLEASHED,
     onChange: (val) => {
       config.checkpoints_enabled = val === "on";
     },
