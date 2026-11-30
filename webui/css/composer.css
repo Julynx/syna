@@ -647,6 +647,29 @@ footer {
   color: var(--muted);
   border-style: dashed;
 }
+.ask-choice.danger,
+.ask-choice.danger:hover {
+  color: var(--danger);
+  border-color: var(--danger-line);
+  background: var(--danger-tint);
+}
+.ask-choice.danger:hover {
+  border-color: var(--danger);
+}
+.ask-code {
+  font-family: var(--mono);
+  font-size: 12.5px;
+  line-height: 1.5;
+  padding: 9px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--glass-line);
+  background: var(--surface-soft);
+  color: var(--text);
+  max-height: 150px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
 
 /* Queued messages docked on top of the input field. */
 .queue-dock {

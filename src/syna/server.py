@@ -86,6 +86,7 @@ from .conversation.session import (
 from .pod_init import shared_copy_notice
 from .pod_io import pod_copy_from
 from .permissions import (
+    ACTION_TOOL_DESCRIPTIONS,
     ACTION_TOOL_LABELS,
     DEFAULT_TOOL_PERMISSIONS,
     load_tool_permissions,
@@ -1880,7 +1881,11 @@ def get_settings():
         "defaults": defaults,
         "providers": setup.PROVIDERS,
         "permission_tools": [
-            {"name": name, "label": ACTION_TOOL_LABELS[name]}
+            {
+                "name": name,
+                "label": ACTION_TOOL_LABELS[name],
+                "description": ACTION_TOOL_DESCRIPTIONS[name],
+            }
             for name in DEFAULT_TOOL_PERMISSIONS
         ],
     }

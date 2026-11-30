@@ -2476,6 +2476,29 @@ footer {
   color: var(--muted);
   border-style: dashed;
 }
+.ask-choice.danger,
+.ask-choice.danger:hover {
+  color: var(--danger);
+  border-color: var(--danger-line);
+  background: var(--danger-tint);
+}
+.ask-choice.danger:hover {
+  border-color: var(--danger);
+}
+.ask-code {
+  font-family: var(--mono);
+  font-size: 12.5px;
+  line-height: 1.5;
+  padding: 9px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--glass-line);
+  background: var(--surface-soft);
+  color: var(--text);
+  max-height: 150px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
 
 /* Queued messages docked on top of the input field. */
 .queue-dock {
@@ -4792,6 +4815,26 @@ function setComposerVisible(visible) {
   }
 }
 
+const PERMISSION_QUESTION_PREFIX = "Allow this call to ";
+const PERMISSION_CALLOUT = "Syna needs your permission to run the following tool";
+const PERMISSION_CALL_MAX_CHARS = 2000;
+
+function permissionQuestionMeta(question) {
+  const tag = question.match(/^\[subagent '([^']*)'\]\s*/);
+  const start = question.indexOf(PERMISSION_QUESTION_PREFIX);
+  const rest =
+    start >= 0 ? question.slice(start + PERMISSION_QUESTION_PREFIX.length) : question;
+  const split = rest.indexOf("?");
+  const body = (split >= 0 ? rest.slice(split + 1) : rest).trim();
+  const signature = body.split("\n", 1)[0].trim();
+  const call = signature
+    ? signature.length <= PERMISSION_CALL_MAX_CHARS
+      ? signature
+      : signature.slice(0, PERMISSION_CALL_MAX_CHARS) + " … (truncated)"
+    : null;
+  return { tag: tag ? tag[1] : null, call };
+}
+
 function buildAskPanel(ask) {
   const panel = document.createElement("div");
   panel.className = "ask-panel glass";
@@ -4799,7 +4842,17 @@ function buildAskPanel(ask) {
   header.className = "ask-header";
   const question = document.createElement("div");
   question.className = "ask-question";
-  question.textContent = ask.question;
+  let choiceLabels = null;
+  let permissionMeta = null;
+  if (ask.permission) {
+    permissionMeta = permissionQuestionMeta(ask.question);
+    question.textContent = permissionMeta.tag
+      ? `${PERMISSION_CALLOUT} (from subagent '${permissionMeta.tag}')`
+      : PERMISSION_CALLOUT;
+    choiceLabels = ["Allow", "Deny"];
+  } else {
+    question.textContent = ask.question;
+  }
   const stop = document.createElement("button");
   stop.type = "button";
   stop.className = "icon-btn ask-stop";
@@ -4816,13 +4869,20 @@ function buildAskPanel(ask) {
   header.appendChild(question);
   header.appendChild(stop);
   panel.appendChild(header);
+  if (permissionMeta && permissionMeta.call) {
+    const code = document.createElement("div");
+    code.className = "ask-code";
+    code.textContent = permissionMeta.call;
+    panel.appendChild(code);
+  }
   const list = document.createElement("div");
   list.className = "ask-choices";
-  ask.choices.forEach((choiceText) => {
+  ask.choices.forEach((choiceText, index) => {
     const choice = document.createElement("button");
     choice.type = "button";
     choice.className = "ask-choice";
-    choice.textContent = choiceText;
+    choice.textContent = choiceLabels ? choiceLabels[index] || choiceText : choiceText;
+    if (choiceLabels && index === 1) choice.classList.add("danger");
     choice.addEventListener("click", () => {
       Sfx.play("send");
       if (ws && ws.readyState === WebSocket.OPEN)
@@ -6704,13 +6764,6 @@ async function openSettingsModal() {
   permissionsCategory.className = "settings-group";
   permissionsCategory.innerHTML =
     '<h4 class="settings-category-title">Permissions</h4>';
-  const permissionsNote = document.createElement("div");
-  permissionsNote.className = "settings-note";
-  const permissionsNoteText = document.createElement("p");
-  permissionsNoteText.textContent =
-    "Choose which action tools Syna may use, must ask you to approve each time, or cannot use.";
-  permissionsNote.appendChild(permissionsNoteText);
-  permissionsCategory.appendChild(permissionsNote);
 
   const permissionOptions = [
     { value: "allow", label: "Allow" },
@@ -6721,7 +6774,9 @@ async function openSettingsModal() {
   for (const tool of data.permission_tools || []) {
     const { row } = createField({
       label: tool.label,
-      desc: `Permission for the ${tool.name} tool.`,
+      desc:
+        (tool.description || `What the ${tool.name} tool may do`) +
+        ". Allow runs it without asking, Ask asks you before every call, Deny blocks it.",
       value: config.tool_permissions[tool.name] || "ask",
       defaultValue: "ask",
       defaultOptionValue: "ask",

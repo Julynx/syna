@@ -34,6 +34,21 @@ ACTION_TOOL_LABELS = {
     "subagent": "Spawn subagents",
 }
 
+ACTION_TOOL_DESCRIPTIONS = {
+    "execute_command": "Run shell commands with the workspace's files",
+    "read_file": "Read files and directories",
+    "edit_file": "Create, edit, and delete files",
+    "web_search": "Search the web for information",
+    "browser": "Open web pages, click, and type in them",
+    "inspect_image": "Look at image files",
+    "speech_to_text": "Transcribe audio recordings",
+    "text_to_speech": "Speak a response out loud",
+    "text_to_image": "Generate images from a description",
+    "share_file": "Deliver files for you to download",
+    "process": "Run long-lived background processes",
+    "subagent": "Spawn helper agents that work in parallel",
+}
+
 # Workflow tools never gate: they only shape the conversation or the
 # harness itself, they do not act on the host or the outside world.
 WORKFLOW_TOOL_NAMES = frozenset({"think", "ask_user", "wait_for", "review_work"})
