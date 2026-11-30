@@ -24,7 +24,7 @@
 
 ## You're getting the full kit
 
-> **Syna has a pod,** a Debian container, and her commands run inside of it. They cannot touch your actual system. She can only see what you decide to share with her. She respects your boundaries. Direct host access is available too, via `--unleashed`.
+> **Syna has a pod,** a Debian container, and her commands run inside of it. They cannot touch your actual system. She can only see what you decide to share with her. She respects your boundaries.
 
 > **Syna has a browser,** and native web search and web interaction tools, no API key required.
 
