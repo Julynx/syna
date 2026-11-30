@@ -41,9 +41,14 @@ class ReplyRejected(Exception):
 def show_welcome():
     """Display the welcome header and available interactive commands."""
     from .conversation.commands import get_command_help
+    from .runtime import is_unleashed
 
     print()
-    print("Welcome to Syna, the AI agent with a pod.")
+    if is_unleashed():
+        print("Welcome to Syna, running directly on the host.")
+        print("  ! Tools have direct host access; no container isolation is active.")
+    else:
+        print("Welcome to Syna, the AI agent with a pod.")
     print(get_command_help())
     print()
 

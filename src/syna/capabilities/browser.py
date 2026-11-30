@@ -58,6 +58,7 @@ from ..config import (
     load_max_cancel_wait_s,
 )
 from ..state import ToolCancelled, get_cancel_event
+from ..runtime import is_unleashed
 
 ALLOWED_SCHEMES = {"http", "https"}
 
@@ -1565,10 +1566,15 @@ class BrowserSession:
             )
         decision = net_guard.check_url(url, schemes=net_guard.HTTP_SCHEMES)
         if not decision.allowed:
+            local_tool_guidance = (
+                "use execute_command on the host instead."
+                if is_unleashed()
+                else "use execute_command inside the pod instead."
+            )
             raise ToolError(
                 f"blocked navigation to {url}: {decision.reason}. Syna's browser"
                 " can only open public internet addresses; to work with a local"
-                " or private service, use execute_command inside the pod instead."
+                f" or private service, {local_tool_guidance}"
             )
         page = self._live_page()
         await page.goto(url, wait_until="domcontentloaded", timeout=30000)

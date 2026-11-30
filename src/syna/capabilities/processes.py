@@ -21,11 +21,14 @@ A server restart loses it; the processes keep running under their
 import base64
 import itertools
 import math
+import os
 import re
 import shlex
+import subprocess
 import threading
 import time
 from dataclasses import dataclass, field
+from pathlib import Path
 
 from ..config import (
     get_logger,
@@ -38,6 +41,15 @@ from ..state import (
     get_background_record,
     get_cancel_event,
     get_container,
+    get_runtime_key,
+)
+from ..runtime import (
+    host_process_creation_options,
+    host_shell_argv,
+    is_unleashed,
+    session_storage_path,
+    terminate_process_tree,
+    workspace_root,
 )
 
 # Both foreground (execute_command) and background (spawn) pod commands
@@ -105,6 +117,8 @@ class ProcessRecord:
     killed_by: str | None = None
     outcome_collected: bool = False
     last_wait_ended_at: float | None = None
+    process: subprocess.Popen | None = None
+    timed_out: bool = False
 
 
 def process_runtime_cap_s(proc: ProcessRecord) -> int:
@@ -152,11 +166,20 @@ class PodRegistry:
         return None
 
 
-_registries: dict[int, PodRegistry] = {}
+_registries: dict[tuple[str, object], PodRegistry] = {}
 _registries_lock = threading.Lock()
 
 
-def registry_for(container) -> PodRegistry:
+def _registry_key(container, runtime_key=None) -> tuple[str, object]:
+    """Return a stable registry identity for a container or host session."""
+    if container is not None:
+        return "container", id(container)
+    if runtime_key is None:
+        runtime_key = get_runtime_key()
+    return "host", runtime_key
+
+
+def registry_for(container, runtime_key=None) -> PodRegistry:
     """Return the registry bound to a pod container, creating it once.
 
     Every thread that resolves the same container object (the session
@@ -164,13 +187,14 @@ def registry_for(container) -> PodRegistry:
     registry, so `wait_for` ids are unambiguous across kinds.
     """
     with _registries_lock:
-        registry = _registries.get(id(container))
+        key = _registry_key(container, runtime_key)
+        registry = _registries.get(key)
         if registry is None:
-            registry = _registries[id(container)] = PodRegistry()
+            registry = _registries[key] = PodRegistry()
         return registry
 
 
-def peek_registry(container) -> PodRegistry | None:
+def peek_registry(container, runtime_key=None) -> PodRegistry | None:
     """Return the registry bound to a container, or None — never create.
 
     Read-only probes (the server's stale-notice check) use this after a
@@ -178,17 +202,17 @@ def peek_registry(container) -> PodRegistry | None:
     registry, breaking its create-once contract.
     """
     with _registries_lock:
-        return _registries.get(id(container))
+        return _registries.get(_registry_key(container, runtime_key))
 
 
-def drop_registry(container) -> None:
+def drop_registry(container, runtime_key=None) -> None:
     """Forget the registry bound to a container (session teardown).
 
     Setting `active` False first ends the completion watcher's loop; the
     pod is being destroyed, so there is nothing left to watch.
     """
     with _registries_lock:
-        registry = _registries.pop(id(container), None)
+        registry = _registries.pop(_registry_key(container, runtime_key), None)
     if registry is not None:
         registry.active = False
 
@@ -237,6 +261,14 @@ def reserve_id(registry: PodRegistry, kind: str, name: str | None) -> tuple:
 
 def unknown_id_error(background_id: str) -> str:
     """The what/why/how error for an id no registry entry matches."""
+    if is_unleashed():
+        return (
+            f"You cannot check or stop '{background_id}': no process or"
+            " subagent with that name is registered in this session. Names"
+            " are per-session; work started before Syna restarted is not"
+            " registered. Inspect host processes with the host's process"
+            " tools through execute_command."
+        )
     return (
         f"You cannot check or stop '{background_id}': no process or"
         " subagent with that name is registered in this session (names"
@@ -346,16 +378,79 @@ def spawn_process(
     {"error": ...} in the what/why/how style; the caller turns that
     into the tool's error result.
     """
-    if container is None:
+    if container is None and not is_unleashed():
         container = get_container()
     if registry is None:
-        registry = registry_for(container)
+        registry = (
+            registry_for(None, get_runtime_key())
+            if is_unleashed()
+            else registry_for(container)
+        )
     if runtime_cap_s is None:
         runtime_cap_s = load_process_max_runtime_s()
     process_id, error = reserve_id(registry, "process", name)
     if error:
         return {"error": error}
     parent = get_background_record()
+    if is_unleashed():
+        process_dir = session_storage_path(get_runtime_key(), "processes", process_id)
+        try:
+            process_dir.mkdir(parents=True, exist_ok=True)
+            stdout_file = (process_dir / "stdout").open("wb")
+            stderr_file = (process_dir / "stderr").open("wb")
+            try:
+                process = subprocess.Popen(
+                    host_shell_argv(command),
+                    cwd=workspace_root(),
+                    stdin=subprocess.DEVNULL,
+                    stdout=stdout_file,
+                    stderr=stderr_file,
+                    env={
+                        **os.environ,
+                        "PAGER": "cat",
+                        "GIT_PAGER": "cat",
+                        "GIT_TERMINAL_PROMPT": "0",
+                        "PIP_NO_INPUT": "1",
+                        "PIP_PROGRESS_BAR": "off",
+                        "PYTHONUNBUFFERED": "1",
+                        "TERM": "dumb",
+                        "NO_COLOR": "1",
+                    },
+                    **host_process_creation_options(),
+                )
+            finally:
+                stdout_file.close()
+                stderr_file.close()
+        except Exception as exc:
+            with registry.lock:
+                registry.processes.pop(process_id, None)
+                registry.taken_ids.discard(process_id)
+            return {"error": f"The process '{process_id}' could not start: {exc}"}
+        proc = ProcessRecord(
+            id=process_id,
+            command=command,
+            dir=str(process_dir),
+            started_at=time.time(),
+            runtime_cap_s=runtime_cap_s,
+            parent_id=parent.id if parent is not None else None,
+            process=process,
+        )
+        with registry.lock:
+            registry.processes[process_id] = proc
+        _ensure_watcher(registry, None)
+        get_logger().info(
+            "Spawned host process '%s' (pid %s, cap %ss): %s",
+            process_id,
+            process.pid,
+            runtime_cap_s,
+            command[:200],
+        )
+        return {
+            "name": process_id,
+            "dir": proc.dir,
+            "max_runtime_s": runtime_cap_s,
+        }
+
     proc = ProcessRecord(
         id=process_id,
         command=command,
@@ -458,6 +553,32 @@ def _parse_epoch(text: str) -> float | None:
     return value if math.isfinite(value) else None
 
 
+def _host_process_for_dir(process_dir: str) -> ProcessRecord | None:
+    """Find the host process record associated with its artifact directory."""
+    with _registries_lock:
+        registries = list(_registries.values())
+    for registry in registries:
+        with registry.lock:
+            for record in registry.processes.values():
+                if record.dir == process_dir:
+                    return record
+    return None
+
+
+def _read_host_tail(path: Path) -> str:
+    """Read the bounded tail of a host process output file."""
+    try:
+        with path.open("rb") as output_file:
+            output_file.seek(0, os.SEEK_END)
+            size = output_file.tell()
+            output_file.seek(max(0, size - load_check_tail_chars() * 4))
+            return output_file.read().decode("utf-8", errors="replace")[
+                -load_check_tail_chars() :
+            ]
+    except FileNotFoundError:
+        return ""
+
+
 def _ensure_watcher(registry: PodRegistry, container) -> None:
     """Start the completion watcher unless one is already watching.
 
@@ -499,6 +620,33 @@ def _watch_processes(registry: PodRegistry, container) -> None:
                     if proc.state in ("running", "killed")
                 ]
             if not running:
+                time.sleep(WATCHER_POLL_INTERVAL_S)
+                continue
+            if is_unleashed():
+                for proc in running:
+                    process = proc.process
+                    if process is None:
+                        continue
+                    if (
+                        process.poll() is None
+                        and not proc.timed_out
+                        and time.time() - proc.started >= process_runtime_cap_s(proc)
+                    ):
+                        proc.timed_out = True
+                        terminate_process_tree(process)
+                        try:
+                            process.wait(timeout=TIMEOUT_KILL_GRACE_S)
+                        except subprocess.TimeoutExpired:
+                            terminate_process_tree(process, force=True)
+                            process.wait()
+                    exit_code = process.poll()
+                    if exit_code is not None:
+                        _finalize_process(
+                            registry,
+                            proc,
+                            str(CAP_EXIT_CODE if proc.timed_out else exit_code),
+                            str(time.time()),
+                        )
                 time.sleep(WATCHER_POLL_INTERVAL_S)
                 continue
             for proc in running:
@@ -640,10 +788,11 @@ def process_completion_notice(proc: ProcessRecord) -> str:
         outcome = "finished successfully (exit code 0)"
     else:
         outcome = f"finished with exit code {proc.exit_code}"
+    location = "on the host" if is_unleashed() else "in the pod"
     return (
         f"Background process '{proc.id}' {outcome} after {runtime:.0f}s."
-        f" Full output: {proc.dir}/stdout and {proc.dir}/stderr (in the"
-        " pod; read them with read_file or pipe them into a script)."
+        f" Full output: {proc.dir}/stdout and {proc.dir}/stderr ({location};"
+        " read them with read_file or pipe them into a script)."
         " If you already collected this outcome with wait_for or check,"
         " you can ignore this notice."
     )
@@ -770,6 +919,22 @@ def check_process_state(container, pod_dir: str) -> tuple[str, str, str, float |
     stamp's introduction. A missing directory surfaces as an exception
     from the exec; callers report it.
     """
+    if is_unleashed():
+        record = _host_process_for_dir(pod_dir)
+        if record is None:
+            raise FileNotFoundError(pod_dir)
+        exit_code = record.process.poll() if record.process is not None else None
+        if exit_code is None:
+            state = "running"
+            finished_at = None
+        else:
+            state = f"exited:{CAP_EXIT_CODE if record.timed_out else exit_code}"
+            finished_at = record.finished_at or time.time()
+        output_dir = Path(pod_dir)
+        stdout = _read_host_tail(output_dir / "stdout")
+        stderr = _read_host_tail(output_dir / "stderr")
+        return state, stdout, stderr, finished_at
+
     view = pod_exec(container, ["bash", "-c", _tail_script(pod_dir)])
     lines = view.splitlines()
     state = "running"
@@ -826,7 +991,8 @@ def format_process_report(
             sections.append(f"--- {label} (last characters) ---\n{tail}")
         else:
             sections.append(f"--- {label}: (no output yet) ---")
-    paths = f"Full output files: {proc.dir}/stdout and {proc.dir}/stderr (in the pod)."
+    location = "on the host" if is_unleashed() else "in the pod"
+    paths = f"Full output files: {proc.dir}/stdout and {proc.dir}/stderr ({location})."
     return "\n".join([header, *sections, paths])
 
 
@@ -855,10 +1021,10 @@ def kill_process(
     promises the notice. Record mutations take the lock again; the
     pod call lock is strictly inner.
     """
-    if container is None:
+    if container is None and not is_unleashed():
         container = get_container()
     if registry is None:
-        registry = registry_for(container)
+        registry = registry_for(container, get_runtime_key())
     with registry.lock:
         proc = registry.processes.get(process_id)
         if proc is None:
@@ -879,6 +1045,34 @@ def kill_process(
             format_process_report(proc, state, stdout, stderr)
             + " It had already finished before this kill call."
         )
+    if is_unleashed():
+        process = proc.process
+        if process is None:
+            return f"ERROR: process '{process_id}' has no host process handle."
+        terminate_process_tree(process)
+        try:
+            process.wait(timeout=TIMEOUT_KILL_GRACE_S)
+        except subprocess.TimeoutExpired:
+            terminate_process_tree(process, force=True)
+            try:
+                process.wait(timeout=KILL_WAIT_S)
+            except subprocess.TimeoutExpired:
+                return (
+                    format_process_report(proc, "running", "", "")
+                    + " The process is still terminating; its exit code lands"
+                    " in the record when it ends."
+                )
+        state, stdout, stderr, ended = check_process_state(None, proc.dir)
+        with registry.lock:
+            if state != "running":
+                adopt_end_time(proc, state, ended)
+                proc.exit_code = int(state.split(":", 1)[1])
+                if by == "model":
+                    proc.outcome_collected = True
+        if state != "running":
+            return format_process_report(proc, state, stdout, stderr)
+        return format_process_report(proc, state, stdout, stderr)
+
     dir_q = shlex.quote(proc.dir)
     script = "\n".join(
         [
@@ -931,6 +1125,7 @@ def stop_running_background_work(
     container,
     on_stopped=None,
     settle_timeout_s=None,
+    runtime_key=None,
 ) -> int:
     """Stop every process and subagent running on the pod's registry.
 
@@ -953,10 +1148,12 @@ def stop_running_background_work(
     """
     from . import subagents
 
-    if container is None:
+    if container is None and not is_unleashed():
         return 0
     budget = SUBAGENT_SETTLE_S if settle_timeout_s is None else settle_timeout_s
-    registry = registry_for(container)
+    registry = (
+        registry_for(None, runtime_key) if is_unleashed() else registry_for(container)
+    )
     stopped = 0
     deadline = time.monotonic() + budget
     still_stopping = 0

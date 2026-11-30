@@ -8,6 +8,7 @@ from .channel import (
     wrap_channel,
 )
 from ..config import read_asset_text
+from ..runtime import is_unleashed
 
 COMPACTION_CHANNEL_KIND = "COMPACTION"
 COMPACTION_NOTE_PREFIX = "[System]: [Compaction] "
@@ -15,7 +16,20 @@ COMPACTION_NOTE_PREFIX = "[System]: [Compaction] "
 
 def load_compaction_prompt() -> str:
     """Load the compaction system prompt from the bundled assets."""
-    return read_asset_text("compaction_prompt.md")
+    prompt = read_asset_text("compaction_prompt.md")
+    if not is_unleashed():
+        return prompt
+    replacements = (
+        ('inside a\ncontainer ("the pod")', "directly on the host"),
+        ("inside the pod", "on the host"),
+        ("in the pod", "on the host"),
+        ("pod paths", "host paths"),
+        ("pod path", "host path"),
+        ("/workspace", "the launch directory"),
+    )
+    for old, new in replacements:
+        prompt = prompt.replace(old, new)
+    return prompt.replace("pod", "host").replace("Pod", "Host")
 
 
 def format_compaction_message(summary: str) -> str:

@@ -13,6 +13,7 @@ from syna.protocol.output import (
     head_and_tail,
     strip_ansi_escapes,
 )
+from syna.interaction import register_responder, unregister_responder
 from syna.protocol.parse import parse_and_execute_tools
 from syna.state import register_container, unregister_container
 from syna.capabilities.tools import TOOL_REGISTRY
@@ -75,9 +76,11 @@ def test_bounded_output_cleans_before_counting():
 
 def _parse_with_pod(tool_calls, pod: FakePod):
     register_container(pod)
+    register_responder(lambda question, choices: "Allow this call")
     try:
         return parse_and_execute_tools(tool_calls, echo_errors=False)
     finally:
+        unregister_responder()
         unregister_container()
 
 

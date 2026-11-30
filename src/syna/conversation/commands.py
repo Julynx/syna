@@ -1,15 +1,17 @@
 """User slash commands for the CLI, executed locally on the host."""
 
 import shlex
+import shutil
 import sys
 import tkinter as tk
-from pathlib import PurePath
+from pathlib import Path, PurePath
 from tkinter import filedialog
 
 from bollard import Container
 
 from ..pod_io import pod_copy_from, pod_copy_to
 from ..state import get_container
+from ..runtime import is_unleashed, resolve_workspace_path
 
 
 def send(dest_path, session=None):
@@ -17,12 +19,25 @@ def send(dest_path, session=None):
     if src_path is None:
         return "No input file or folder selected"
 
-    container: Container = get_container()
-    pod_copy_to(container, src_path, dest_path)
+    if is_unleashed():
+        destination = resolve_workspace_path(dest_path)
+        destination.mkdir(parents=True, exist_ok=True)
+        source = Path(src_path)
+        target = destination / source.name
+        if source.is_dir():
+            shutil.copytree(source, target, dirs_exist_ok=True)
+        else:
+            shutil.copy2(source, target)
+        copied_path = str(target)
+    else:
+        container: Container = get_container()
+        pod_copy_to(container, src_path, dest_path)
+        copied_path = f"{dest_path.rstrip('/')}/{PurePath(src_path).name}"
     if session is not None:
         name = PurePath(src_path).name
-        pod_path = f"{dest_path.rstrip('/')}/{name}"
-        session.notify_file_upload(name, pod_path)
+        session.notify_file_upload(name, copied_path)
+    if is_unleashed():
+        return f"Copied '{src_path}' to '{copied_path}'"
     return f"Directory '{src_path}' copied from machine to '{dest_path}'"
 
 
@@ -31,8 +46,19 @@ def receive(src_path, session=None):
     if dest_path is None:
         return "No output folder selected"
 
-    container: Container = get_container()
-    pod_copy_from(container, src_path, dest_path)
+    if is_unleashed():
+        source = resolve_workspace_path(src_path)
+        destination = Path(dest_path) / source.name
+        if source.is_dir():
+            shutil.copytree(source, destination, dirs_exist_ok=True)
+        else:
+            shutil.copy2(source, destination)
+    else:
+        container: Container = get_container()
+        pod_copy_from(container, src_path, dest_path)
+        destination = Path(dest_path)
+    if is_unleashed():
+        return f"Copied '{src_path}' to '{destination}'"
     return f"Directory '{src_path}' copied from pod to '{dest_path}'"
 
 
@@ -76,7 +102,15 @@ def parse_and_execute_command(command_str: str, session=None) -> str:
 def get_command_help():
     lines = ["The following commands are supported:"]
     for command, params in registered_commands.items():
-        cmd_text = f"\n  {params['description']}\n    /{command}{params['arg_help']}"
+        description = params["description"]
+        argument_help = params["arg_help"]
+        if is_unleashed() and command == "send-to":
+            description = "Select a file or folder to copy into the host workspace."
+            argument_help = " 'dest_path' (Destination folder in the host workspace)"
+        elif is_unleashed() and command == "get-from":
+            description = "Copy a file or folder from the host workspace."
+            argument_help = " 'src_path' (File or folder to copy)"
+        cmd_text = f"\n  {description}\n    /{command}{argument_help}"
         lines.append(cmd_text)
     return "\n".join(lines)
 

@@ -30,6 +30,7 @@ from ..interaction import (
     unregister_responder,
 )
 from ..state import get_container, peek_shared_container, reset_shared_container
+from ..runtime import is_unleashed
 from .commands import get_command_help, parse_and_execute_command
 from .session import AgentSession
 
@@ -73,7 +74,10 @@ def terminal_command_help() -> str:
     """The terminal-level commands, formatted like the pod-command help."""
     lines = ["Terminal commands:"]
     for command, params in TERMINAL_COMMANDS.items():
-        lines.append(f"\n  {params['description']}\n    /{command}{params['arg_help']}")
+        description = params["description"]
+        if is_unleashed() and command == "newchat":
+            description = "Drop the conversation and keep host files unchanged."
+        lines.append(f"\n  {description}\n    /{command}{params['arg_help']}")
     return "\n".join(lines)
 
 
@@ -105,6 +109,7 @@ class TerminalSession:
         self.busy = threading.Event()
         self.active = threading.Event()
         self.pending_question = PendingQuestion()
+        self._interaction_lock = threading.Lock()
         self.pending_rewind = None
         self.shutdown = False
         self._worker = threading.Thread(
@@ -182,6 +187,15 @@ class TerminalSession:
         """
         if not self.checkpoints_enabled:
             return None
+        if is_unleashed():
+            snap = rewind.snapshot_host()
+            if snap is None:
+                return None
+            return {
+                "key": uuid.uuid4().hex,
+                "snap": snap,
+                "pod": id(self.session.runtime_key),
+            }
         try:
             container = get_container()
         except Exception:
@@ -233,17 +247,33 @@ class TerminalSession:
         stopped = 0
         if mode == "all":
             container = self.container_provider()
-            if container is None or point["pod"] != id(container):
+            runtime_id = (
+                id(self.session.runtime_key)
+                if is_unleashed()
+                else id(container)
+                if container is not None
+                else None
+            )
+            if runtime_id is None or point["pod"] != runtime_id:
                 self.notify(
-                    "  ! (The pod was recreated since that message; its file"
+                    "  ! (The host runtime changed since that message; its file"
+                    " snapshot is unavailable. Messages can still be rewound.)"
+                    if is_unleashed()
+                    else "  ! (The pod was recreated since that message; its file"
                     " snapshot is gone. Messages can still be rewound.)"
                 )
                 return
-            stopped = processes.stop_running_background_work(
-                container, on_stopped=self._announce_stopped_work
-            )
+            options = {"on_stopped": self._announce_stopped_work}
+            if is_unleashed():
+                options["runtime_key"] = self.session.runtime_key
+            stopped = processes.stop_running_background_work(container, **options)
             snap = point["snap"]
-            if not rewind.rollback(container, snap["tree"], snap.get("nested", {})):
+            rollback_succeeded = (
+                rewind.rollback_host(snap["tree"], snap.get("nested", {}))
+                if is_unleashed()
+                else rewind.rollback(container, snap["tree"], snap.get("nested", {}))
+            )
+            if not rollback_succeeded:
                 text = (
                     "Could not restore the workspace files;"
                     " the conversation was left unchanged."
@@ -301,21 +331,24 @@ class TerminalSession:
         (a stop) unwinds the tool as InteractionCancelled. A number
         picks one of the shown choices, any other text is the answer.
         """
-        answers = self.pending_question.open()
-        try:
-            self.notify(f"\n  ? {question_text}")
-            if choices:
-                for number, choice in enumerate(choices, start=1):
-                    self.notify(f"    {number}. {choice}")
-                self.notify("    Answer with a number, or type your own response.")
-            answer = answers.get()
-        finally:
-            self.pending_question.resolve(None)
-        if answer is None:
-            raise InteractionCancelled("The user stopped the task before answering.")
-        if choices and answer.isdigit() and 1 <= int(answer) <= len(choices):
-            return choices[int(answer) - 1]
-        return answer
+        with self._interaction_lock:
+            answers = self.pending_question.open()
+            try:
+                self.notify(f"\n  ? {question_text}")
+                if choices:
+                    for number, choice in enumerate(choices, start=1):
+                        self.notify(f"    {number}. {choice}")
+                    self.notify("    Answer with a number, or type your own response.")
+                answer = answers.get()
+            finally:
+                self.pending_question.resolve(None)
+            if answer is None:
+                raise InteractionCancelled(
+                    "The user stopped the task before answering."
+                )
+            if choices and answer.isdigit() and 1 <= int(answer) <= len(choices):
+                return choices[int(answer) - 1]
+            return answer
 
     def submit(self, content: str) -> bool:
         """Queue a user message; True when work was already running."""
@@ -518,10 +551,14 @@ class TerminalChat:
     def _command_jobs(self, args: str) -> None:
         """List background work, or inspect one record's output."""
         container = self._container()
-        if container is None:
+        if container is None and not is_unleashed():
             self.say("  ! (The pod is not running.)")
             return
-        registry = processes.registry_for(container)
+        registry = (
+            processes.registry_for(None, self.terminal.session.runtime_key)
+            if is_unleashed()
+            else processes.registry_for(container)
+        )
         target = args.strip()
         if target:
             self._show_background_record(registry, container, target)
@@ -574,10 +611,14 @@ class TerminalChat:
             self.say("  ! (Usage: /kill <id>)")
             return
         container = self._container()
-        if container is None:
+        if container is None and not is_unleashed():
             self.say("  ! (The pod is not running.)")
             return
-        registry = processes.registry_for(container)
+        registry = (
+            processes.registry_for(None, self.terminal.session.runtime_key)
+            if is_unleashed()
+            else processes.registry_for(container)
+        )
         entry = registry.lookup(background_id)
         if entry is None:
             self.say(f"  ! ({processes.unknown_id_error(background_id)})")
@@ -707,15 +748,27 @@ class TerminalChat:
 
     def _command_newchat(self, args: str) -> None:
         """Drop the conversation and destroy the pod; start fresh."""
-        self.say("  + (Cleaning up the pod, please wait...)")
+        self.say(
+            "  + (Starting a fresh chat...)"
+            if is_unleashed()
+            else "  + (Cleaning up the pod, please wait...)"
+        )
         old = self.terminal
-        self._close_conversation(old)
-        try:
-            reset_shared_container()
-        except Exception:
-            self.say(
-                "  ! (Could not clean up the old pod; starting a new session anyway.)"
+        if is_unleashed():
+            processes.stop_running_background_work(
+                None,
+                runtime_key=old.session.runtime_key,
+                settle_timeout_s=processes.SUBAGENT_SETTLE_S,
             )
+            processes.drop_registry(None, old.session.runtime_key)
+        self._close_conversation(old)
+        if not is_unleashed():
+            try:
+                reset_shared_container()
+            except Exception:
+                self.say(
+                    "  ! (Could not clean up the old pod; starting a new session anyway.)"
+                )
         self.terminal = self.conversation_factory()
         self.say("  + (Started a fresh chat.)")
 
@@ -739,4 +792,15 @@ class TerminalChat:
 
     def _shutdown(self) -> None:
         """Tear the current conversation down after the loop ends."""
+        if is_unleashed():
+            runtime_key = self.terminal.session.runtime_key
+            try:
+                processes.stop_running_background_work(
+                    None,
+                    runtime_key=runtime_key,
+                    settle_timeout_s=processes.SUBAGENT_SETTLE_S,
+                )
+                processes.drop_registry(None, runtime_key)
+            except Exception:
+                get_logger().exception("Could not stop host background work.")
         self._close_conversation(self.terminal)

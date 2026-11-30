@@ -21,6 +21,7 @@ runner: importing it at module level would close an import cycle
 
 import json
 import shlex
+import shutil
 import tempfile
 import threading
 import time
@@ -35,15 +36,19 @@ from ..config import (
     load_subagent_max_runtime_s,
     load_subagent_tail_chars,
 )
+from ..interaction import get_responder, register_responder, unregister_responder
+from ..runtime import is_unleashed, session_storage_path
 from ..state import (
     get_background_allegro,
     get_background_level,
     get_background_record,
     get_container,
+    get_runtime_key,
     register_container,
     set_background_allegro,
     set_background_level,
     set_background_record,
+    set_runtime_key,
     unregister_container,
 )
 from .processes import (
@@ -105,6 +110,8 @@ class SubagentRecord:
     outcome_collected: bool = False
     allegro: bool = False
     last_wait_ended_at: float | None = None
+    runtime_key: object | None = None
+    responder: object | None = None
 
 
 def subagent_runtime_cap_s(record: SubagentRecord) -> int:
@@ -127,13 +134,17 @@ def _cap(text: str, limit: int = STREAM_CAP_CHARS) -> str:
 
 def subagent_header(level: int, max_depth: int) -> str:
     """The nesting header prepended to every subagent's first message."""
+    shared_context = (
+        "You share the host workspace with the agent that spawned you:"
+        if is_unleashed()
+        else "You share the pod with the agent that spawned you:"
+    )
     return (
         f"You are a background subagent spawned by the main agent"
         f" (nesting level {level} of {max_depth}). Complete the goal"
         " below autonomously: you cannot ask the user questions. Reply"
         " with a final answer reporting the outcome and the files you"
-        " produced. You share the pod with the agent that spawned you:"
-        " keep to the paths this goal names.\n\n"
+        " produced. " + shared_context + " keep to the paths this goal names.\n\n"
         "## Goal\n\n"
     )
 
@@ -154,10 +165,15 @@ def spawn_subagent(
     the thread is running. Failures return {"error": ...} in the
     what/why/how style.
     """
-    if container is None:
+    if container is None and not is_unleashed():
         container = get_container()
+    runtime_key = get_runtime_key()
     if registry is None:
-        registry = registry_for(container)
+        registry = (
+            registry_for(None, runtime_key)
+            if is_unleashed()
+            else registry_for(container)
+        )
     level = get_background_level()
     max_depth = load_max_subagent_depth()
     if level + 1 > max_depth:
@@ -202,6 +218,8 @@ def spawn_subagent(
         parent_id=parent.id if parent is not None else None,
         allegro=get_background_allegro(),
         dump_host_path=get_session_dump_path(f"subagent-{subagent_id}"),
+        runtime_key=runtime_key,
+        responder=_tagged_responder(get_responder(), subagent_id),
     )
     with registry.lock:
         registry.subagents[subagent_id] = record
@@ -239,6 +257,7 @@ def _default_session_factory(record: SubagentRecord, registry: PodRegistry):
         excluded_tools=SUBAGENT_EXCLUDED_TOOLS,
         injection_filter=_injection_filter(registry),
         context_budget_tokens=resolve_context_budget(model),
+        runtime_key=record.runtime_key,
     )
 
 
@@ -271,6 +290,23 @@ def _on_cap_fired(record: SubagentRecord, session):
     session.cancel("runtime cap")
 
 
+def _tagged_responder(responder, subagent_id: str):
+    """Prefix subagent questions so the user knows who is asking.
+
+    Subagents inherit the parent's responder; without the tag a
+    permission or ask_user prompt would pop up unattributed in the
+    main chat.
+    """
+    if responder is None:
+        return None
+    tag = f"[subagent '{subagent_id}'] "
+
+    def ask(question_text: str, choices: list) -> str:
+        return responder(tag + question_text, choices)
+
+    return ask
+
+
 def _run_subagent(
     record: SubagentRecord, registry: PodRegistry, container, session_factory
 ):
@@ -279,7 +315,11 @@ def _run_subagent(
     if session_factory is None:
         session_factory = _default_session_factory
     try:
-        register_container(container)
+        if container is not None:
+            register_container(container)
+        set_runtime_key(record.runtime_key)
+        if record.responder is not None:
+            register_responder(record.responder)
         set_background_level(record.level)
         set_background_record(record)
         set_background_allegro(record.allegro)
@@ -332,6 +372,8 @@ def _run_subagent(
         set_background_record(None)
         set_background_allegro(None)
         unregister_container()
+        unregister_responder()
+        set_runtime_key(None)
         if record.state != "running" and record.finished_at is None:
             record.finished_at = time.time()
         if record.session is not None:
@@ -441,16 +483,20 @@ def subagent_completion_notice(record: SubagentRecord) -> str:
     else:
         outcome = "finished with a response"
     pod_dir = f"{SUBAGENT_DIR_ROOT}/{record.id}"
+    location = "in the pod"
+    if is_unleashed():
+        pod_dir = str(session_storage_path(record.runtime_key, "subagents", record.id))
+        location = "on the host"
     if record.response:
         artifacts = (
             f" Its response: {pod_dir}/{RESPONSE_COPY_NAME} and its message"
-            f" log: {pod_dir}/{DUMP_COPY_NAME} (in the pod; read them with"
+            f" log: {pod_dir}/{DUMP_COPY_NAME} ({location}; read them with"
             " read_file)."
         )
     else:
         artifacts = (
             f" It produced no final response; its message log:"
-            f" {pod_dir}/{DUMP_COPY_NAME} (in the pod; read it with"
+            f" {pod_dir}/{DUMP_COPY_NAME} ({location}; read it with"
             " read_file)."
         )
     return (
@@ -502,6 +548,16 @@ def copy_subagent_artifacts(record: SubagentRecord, container) -> None:
     """
     if record.dump_host_path is None or not record.dump_host_path.is_file():
         return
+    if is_unleashed():
+        host_dir = session_storage_path(record.runtime_key, "subagents", record.id)
+        host_dir.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(record.dump_host_path, host_dir / DUMP_COPY_NAME)
+        if record.response:
+            response_path = host_dir / RESPONSE_COPY_NAME
+            response_path.write_text(record.response, encoding="utf-8")
+            response_path.chmod(0o444)
+        (host_dir / DUMP_COPY_NAME).chmod(0o444)
+        return
     pod_dir = f"{SUBAGENT_DIR_ROOT}/{record.id}"
     pod_exec(container, ["bash", "-c", f"mkdir -p {shlex.quote(pod_dir)}"])
     _copy_file_into_pod(container, record.dump_host_path, pod_dir, DUMP_COPY_NAME)
@@ -515,6 +571,15 @@ def copy_subagent_artifacts(record: SubagentRecord, container) -> None:
 
 def _copy_file_into_pod(container, source: Path, pod_dir: str, name: str) -> None:
     """Place one host file into the pod read-only (artifact convention)."""
+    if is_unleashed():
+        destination = session_storage_path(
+            get_runtime_key(), "subagents", Path(pod_dir).name, name
+        )
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(source, destination)
+        destination.chmod(0o444)
+        return
+
     with tempfile.TemporaryDirectory(prefix="syna-subagent-") as temp_dir:
         host_file = Path(temp_dir, name)
         host_file.write_bytes(source.read_bytes())
@@ -579,10 +644,14 @@ def check_subagent(
     container=None,
 ) -> str:
     """Report a subagent's state, tail of its message log, and paths."""
-    if container is None:
+    if container is None and not is_unleashed():
         container = get_container()
     if registry is None:
-        registry = registry_for(container)
+        registry = (
+            registry_for(None, get_runtime_key())
+            if is_unleashed()
+            else registry_for(container)
+        )
     with registry.lock:
         record = registry.subagents.get(subagent_id)
     if record is None:
@@ -628,7 +697,13 @@ def check_subagent(
     else:
         sections.append("--- message log: (no model requests yet) ---")
     pod_dir = f"{SUBAGENT_DIR_ROOT}/{subagent_id}"
-    paths = f"Transcript (in the pod): {pod_dir}/{DUMP_COPY_NAME}."
+    location = "in the pod"
+    if is_unleashed():
+        pod_dir = str(
+            session_storage_path(record.runtime_key, "subagents", subagent_id)
+        )
+        location = "on the host"
+    paths = f"Transcript ({location}): {pod_dir}/{DUMP_COPY_NAME}."
     if record.response:
         sections.append("--- response ---\n" + _cap(record.response))
         paths += f" Response: {pod_dir}/{RESPONSE_COPY_NAME}."
@@ -659,10 +734,14 @@ def kill_subagent(
     outside the lock: a settled state is monotonic, so the racy window
     cannot change the answer.
     """
-    if container is None:
+    if container is None and not is_unleashed():
         container = get_container()
     if registry is None:
-        registry = registry_for(container)
+        registry = (
+            registry_for(None, get_runtime_key())
+            if is_unleashed()
+            else registry_for(container)
+        )
     with registry.lock:
         record = registry.subagents.get(subagent_id)
         if record is None:
@@ -686,11 +765,17 @@ def kill_subagent(
         )
     runtime = time.time() - record.started
     pod_dir = f"{SUBAGENT_DIR_ROOT}/{subagent_id}"
+    location = "in the pod"
+    if is_unleashed():
+        pod_dir = str(
+            session_storage_path(record.runtime_key, "subagents", subagent_id)
+        )
+        location = "on the host"
     get_logger().info("Subagent '%s' kill requested by %s.", subagent_id, by)
     return (
         f"Subagent '{subagent_id}': stop requested (stopped by the {by},"
         f" runtime {runtime:.0f}s). It ends at its next pause; its"
         f" transcript is at {pod_dir}/{DUMP_COPY_NAME} and its response"
-        f" will land at {pod_dir}/{RESPONSE_COPY_NAME} (in the pod). A"
+        f" will land at {pod_dir}/{RESPONSE_COPY_NAME} ({location}). A"
         " notice arrives here when it has fully stopped."
     )

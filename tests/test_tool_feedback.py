@@ -9,6 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
 from syna.capabilities.tools import TOOL_REGISTRY
 from syna.conversation.session import AgentSession
+from syna.interaction import register_responder
 from syna.protocol.channel import is_channel_message, unwrap_channel
 from syna.protocol.compaction import (
     extract_summary_text,
@@ -141,6 +142,7 @@ def _smoke_fail() -> str:
 
 
 def _make_session():
+    register_responder(lambda question, choices: "Allow this call")
     session = AgentSession(session_id="smoke-test")
     session.dump_path = Path(tempfile.mkdtemp(prefix="syna-test-")) / "dump.json"
     session.request_delay = 0

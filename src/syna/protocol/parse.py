@@ -47,8 +47,17 @@ from ..config import (
     load_output_limit_chars,
     load_tool_call_timeout_s,
 )
-from ..interaction import get_responder, register_responder, unregister_responder
+from ..interaction import (
+    InteractionCancelled,
+    InteractionError,
+    ask as ask_interactive,
+    get_responder,
+    register_responder,
+    unregister_responder,
+)
 from ..pod_io import pod_copy_to, pod_exec
+from ..permissions import permission_for
+from ..runtime import is_unleashed, session_storage_path
 from ..state import (
     ToolCancelled,
     get_background_allegro,
@@ -56,6 +65,7 @@ from ..state import (
     get_background_record,
     get_container,
     get_registered_container,
+    get_runtime_key,
     next_call_index,
     pop_last_exit_code,
     register_container,
@@ -65,6 +75,7 @@ from ..state import (
     set_call_output_path,
     set_cancel_event,
     set_last_exit_code,
+    set_runtime_key,
     unregister_container,
 )
 from .output import bounded_output
@@ -299,11 +310,12 @@ def build_hung_call_notice(
         " timeout: it means the tool stopped responding."
     )
     if tool_name == "execute_command":
+        stopped_runtime = "host process" if is_unleashed() else "container call"
         notice += (
             " This is the harness limit, not execute_command's own:"
             " execute_command kills its commands after"
             f" {command_runtime_limit_s()} seconds at most, so a call"
-            " that hung means the container call itself stopped"
+            f" that hung means the {stopped_runtime} itself stopped"
             " responding."
         )
     return notice
@@ -353,6 +365,7 @@ def execute_tool_with_timeout(
     """
     tool_fn = TOOL_REGISTRY[tool_name]
     container = get_registered_container()
+    runtime_key = get_runtime_key()
     responder = get_responder()
     log_provider = current_conversation_log_provider()
     background_level = get_background_level()
@@ -365,6 +378,7 @@ def execute_tool_with_timeout(
     def worker():
         if container is not None:
             register_container(container)
+        set_runtime_key(runtime_key)
         if responder is not None:
             register_responder(responder)
         if log_provider is not None:
@@ -381,6 +395,7 @@ def execute_tool_with_timeout(
         finally:
             outcome["exit_code"] = pop_last_exit_code()
             set_call_output_path(None)
+            set_runtime_key(None)
             set_cancel_event(None)
             set_background_level(None)
             set_background_allegro(None)
@@ -456,6 +471,19 @@ def _persist_tool_output(
     translate line feeds to carriage-return pairs on Windows and
     corrupt the saved copy.
     """
+    if is_unleashed():
+        if saved_to is None:
+            return None
+        try:
+            output_path = Path(saved_to)
+            output_path.parent.mkdir(parents=True, exist_ok=True)
+            output_path.write_bytes(output_text.encode("utf-8", errors="replace"))
+            output_path.chmod(0o444)
+            return str(output_path)
+        except Exception:
+            get_logger().exception("Failed to persist tool output to %s", saved_to)
+            return None
+
     container = get_registered_container()
     if container is None and persist_outputs:
         container = get_container()
@@ -833,8 +861,77 @@ def parse_and_execute_tools(
             tool_call_id=call_id,
         )
 
-        call_output_path = f"/tool_outputs/{next_call_index():04d}_{tool_name}.txt"
+        if is_unleashed():
+            call_output_path = str(
+                session_storage_path(get_runtime_key(), "tool_outputs")
+                / f"{next_call_index():04d}_{tool_name}.txt"
+            )
+        else:
+            call_output_path = f"/tool_outputs/{next_call_index():04d}_{tool_name}.txt"
         call_deadline = call_deadline_s(tool_name, tool_timeout_s, tool_arguments)
+        permission_error = None
+        policy = permission_for(tool_name)
+        if policy == "deny":
+            permission_error = f"Permission denied: {tool_name} is set to Deny in Settings > Permissions."
+        elif policy == "ask":
+            question = (
+                f"Allow this call to {tool_name}?\n\n{signature}\n"
+                f"{json.dumps(tool_arguments, ensure_ascii=False, default=str)[:1200]}"
+            )
+            try:
+                answer = ask_interactive(
+                    question, ["Allow this call", "Deny this call"]
+                )
+                if answer != "Allow this call":
+                    permission_error = (
+                        f"Permission denied by the user: {tool_name} was not run."
+                    )
+            except InteractionError:
+                permission_error = (
+                    "Permission required: no interactive user is attached, so"
+                    f" {tool_name} was not run."
+                )
+            except InteractionCancelled:
+                raise ToolCancelled()
+
+        if permission_error is not None:
+            set_last_exit_code(1)
+            emit(
+                "error",
+                tool_name,
+                signature,
+                output=permission_error,
+                raw=raw_json,
+                arguments=tool_arguments,
+                tool_call_id=call_id,
+            )
+            emit(
+                "finished",
+                tool_name,
+                signature,
+                permission_error,
+                raw=raw_json,
+                arguments=tool_arguments,
+                failed=True,
+                tool_call_id=call_id,
+            )
+            outputs.append(
+                {
+                    "call": position,
+                    "tool_call_id": call_id,
+                    "name": tool_name,
+                    "signature": signature,
+                    "output": permission_error,
+                    "status": "error",
+                    "error": True,
+                    "raw": raw_json[:6000],
+                    "arguments": tool_arguments,
+                    "exit_code": 1,
+                }
+            )
+            failure_occurred = True
+            continue
+
         try:
             output, timed_out, exit_code = execute_tool_with_timeout(
                 tool_name, tool_arguments, call_deadline, call_output_path

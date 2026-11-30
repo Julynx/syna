@@ -7,6 +7,7 @@ Python function metadata and docstrings in tools.py.
 import re
 from typing import Any
 
+from ..runtime import host_shell_is_legacy_powershell
 from .inspect_module import get_function_metadata
 
 ARG_DOCSTRING_PATTERN = re.compile(
@@ -66,10 +67,117 @@ def _split_docstring(docstring: str | None) -> tuple[str, dict[str, str]]:
     return cleaned_description, arg_descriptions
 
 
-def function_metadata_to_tool_schema(metadata: dict[str, Any]) -> dict[str, Any]:
+def _host_docstring(name: str, docstring: str) -> str:
+    """Rewrite pod-specific tool documentation for direct host execution."""
+    replacements = (
+        ("the pod", "the host workspace"),
+        ("inside the pod", "on the host"),
+        ("in the pod", "on the host"),
+        ("outside the pod", "outside the host workspace"),
+        ("pod filesystem", "host filesystem"),
+        ("pod path", "host path"),
+        ("pod-side", "host-side"),
+        ("Environment", "host workspace"),
+        ("/workspace/", "launch directory/"),
+        ("/workspace", "launch directory"),
+        ("/tool_outputs/", ".syna/tool_outputs/"),
+        ("/user_messages/", ".syna/user_messages/"),
+    )
+    transformed = docstring
+    for old, new in replacements:
+        transformed = transformed.replace(old, new)
+    transformed = re.sub(
+        r"\benvironment\b", "host workspace", transformed, flags=re.IGNORECASE
+    )
+    if name == "execute_command":
+        transformed = transformed.replace(
+            "Run a command in the host workspace (behavior described under host workspace).",
+            "Run a command directly on the host using its native shell. Commands start in the launch directory.",
+        )
+        transformed = transformed.replace(
+            "a full bash command line",
+            "a full command line in the host's native shell",
+        )
+        if host_shell_is_legacy_powershell():
+            transformed = transformed.replace(
+                "Pipes, redirection, `&&`, and quoting work.",
+                "Pipes, redirection, and quoting work; chain steps with `;`"
+                " (this host's shell does not support `&&`).",
+            )
+        transformed = transformed.replace(
+            "To create a file, use a quoted heredoc so the shell expands nothing:"
+            " `cat > launch directory/report/build.py <<'EOF'` … `EOF`.",
+            "Create files with the host's native tools or the file tools.",
+        )
+        transformed = transformed.replace(
+            'Example: execute_command(command="cd launch directory/app && python3 -m pytest -q 2>&1 | tail -n 30")',
+            'Example: execute_command(command="python -m pytest -q")',
+        )
+    elif name == "process":
+        transformed = transformed.replace(
+            "the bash command to run",
+            "the command to run in the host's native shell",
+        )
+    elif name == "subagent":
+        transformed = transformed.replace(
+            "its transcript and any response stay in"
+            " launch directory/subagents/{name}/.",
+            "its transcript and any response stay under the session's"
+            " `.syna` directory; use the paths returned by spawn and check.",
+        )
+    elif name == "browser":
+        transformed = transformed.replace(
+            "it does not have access to the host workspace's filesystem",
+            "it does not have access to your files",
+        )
+    elif name in {
+        "read_file",
+        "edit_file",
+        "inspect_image",
+        "speech_to_text",
+        "text_to_speech",
+        "share_file",
+    }:
+        transformed = transformed.replace(
+            "absolute path.",
+            "host path; relative paths start in the launch directory.",
+        )
+        transformed = transformed.replace(
+            "absolute path to an image file on the host workspace.",
+            "host path to an image file; relative paths start in the launch directory.",
+        )
+        transformed = transformed.replace(
+            "absolute path to an audio file on the host workspace",
+            "host path to an audio file; relative paths start in the launch directory",
+        )
+        transformed = transformed.replace(
+            "absolute path to a text file on the host workspace.",
+            "host path to a text file; relative paths start in the launch directory.",
+        )
+        transformed = transformed.replace(
+            "absolute path to an existing file or directory.",
+            "host path to an existing file or directory.",
+        )
+        transformed = transformed.replace(
+            'Example: read_file(file_path="launch directory/app/main.py", start=1, limit=80)',
+            'Example: read_file(file_path="src/main.py", start=1, limit=80)',
+        )
+        transformed = transformed.replace(
+            'Example: edit_file(file_path="launch directory/app/config.py", operations=',
+            'Example: edit_file(file_path="src/config.py", operations=',
+        )
+    transformed = re.sub(r"\bpod\b", "host workspace", transformed, flags=re.IGNORECASE)
+    return transformed
+
+
+def function_metadata_to_tool_schema(
+    metadata: dict[str, Any], unleashed: bool = False
+) -> dict[str, Any]:
     """Convert one function metadata entry to an OpenRouter function tool spec."""
     name = metadata["name"]
     docstring = metadata.get("docstring") or ""
+    if unleashed:
+        docstring = _host_docstring(name, docstring)
     tool_description, arg_descriptions = _split_docstring(docstring)
 
     properties: dict[str, Any] = {}
@@ -106,7 +214,9 @@ def function_metadata_to_tool_schema(metadata: dict[str, Any]) -> dict[str, Any]
     }
 
 
-def get_tool_definitions(tools_path=None) -> list[dict[str, Any]]:
+def get_tool_definitions(
+    tools_path=None, unleashed: bool = False
+) -> list[dict[str, Any]]:
     """Return OpenRouter-compatible tool schemas for all tools in tools.py."""
     if tools_path is None:
         from ..capabilities import tools
@@ -121,5 +231,7 @@ def get_tool_definitions(tools_path=None) -> list[dict[str, Any]]:
     schemas = []
     for metadata in metadata_list:
         if metadata["name"] in allowed_names:
-            schemas.append(function_metadata_to_tool_schema(metadata))
+            schemas.append(
+                function_metadata_to_tool_schema(metadata, unleashed=unleashed)
+            )
     return schemas

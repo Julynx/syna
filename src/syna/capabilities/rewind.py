@@ -30,12 +30,19 @@ honest consequence of reverting changes inside a tracked project.
 """
 
 import re
+import os
 import shlex
+import shutil
+import subprocess
+import tempfile
 import threading
+from hashlib import sha256
+from pathlib import Path
 
 from ..config import get_logger
 from ..pod_io import pod_exec
 from ..pod_init import REWIND_SNAP_DIR, REWIND_SNAP_ROOT, init_results_for
+from ..runtime import is_unleashed, workspace_root
 
 TREE_HASH_PATTERN = re.compile(r"[0-9a-f]{40}")
 SNAP_ERROR_MARK = "SNAP_ERROR"
@@ -46,11 +53,222 @@ NESTED_INDEX_PATH = "/var/lib/syna/snap-rw.idx"
 
 _last_trees: dict[int, dict] = {}
 _last_trees_lock = threading.Lock()
+_host_last_trees: dict[str, dict] = {}
+_host_rewind_lock = threading.Lock()
 
 
 def available_for(container) -> bool:
     """Whether this pod's init installed git and prepared the store."""
     return bool(init_results_for(container).get("rewind", False))
+
+
+def available_for_host() -> bool:
+    """Whether host-side workspace checkpoints can run with installed Git."""
+    return shutil.which("git") is not None
+
+
+def _host_store_dir(root: Path) -> Path:
+    """Return a stable shadow store outside the host workspace."""
+    identity = sha256(str(root).encode("utf-8")).hexdigest()[:20]
+    bases = (
+        Path(tempfile.gettempdir()),
+        Path.home(),
+        root.parent,
+    )
+    for base in bases:
+        candidate = base / ".syna-rewind" / identity
+        try:
+            candidate.relative_to(root)
+        except ValueError:
+            return candidate
+    raise RuntimeError("No shadow-store location exists outside the workspace.")
+
+
+def _host_git(
+    arguments: list[str],
+    root: Path,
+    store: Path,
+    nested_repo: Path | None = None,
+    index_path: Path | None = None,
+) -> subprocess.CompletedProcess:
+    """Run Git against the host workspace or a nested repository."""
+    environment = os.environ.copy()
+    environment["GIT_TERMINAL_PROMPT"] = "0"
+    if nested_repo is None:
+        environment["GIT_DIR"] = str(store)
+        environment["GIT_WORK_TREE"] = str(root)
+        environment["GIT_INDEX_FILE"] = str(store / "index")
+        cwd = root
+    else:
+        environment.pop("GIT_DIR", None)
+        environment.pop("GIT_WORK_TREE", None)
+        environment["GIT_INDEX_FILE"] = str(index_path)
+        cwd = nested_repo
+    return subprocess.run(
+        ["git", *arguments],
+        cwd=cwd,
+        env=environment,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=False,
+    )
+
+
+def _host_nested_repositories(root: Path) -> list[Path]:
+    """Find nested repositories below the workspace without following links."""
+    repositories = []
+    for current, directories, _files in os.walk(root, followlinks=False):
+        directories[:] = [
+            name
+            for name in directories
+            if name not in {".git", ".syna"} and not (Path(current) / name).is_symlink()
+        ]
+        current_path = Path(current)
+        git_entry = current_path / ".git"
+        if current_path != root and git_entry.exists():
+            repositories.append(current_path)
+            directories[:] = [name for name in directories if name != ".git"]
+    return repositories
+
+
+def _ensure_host_store(root: Path) -> Path:
+    """Initialize the shadow repository and exclude Syna runtime data."""
+    store = _host_store_dir(root)
+    if not (store / "HEAD").exists():
+        store.parent.mkdir(parents=True, exist_ok=True)
+        result = subprocess.run(
+            ["git", "init", "--bare", "--quiet", str(store)],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            check=False,
+        )
+        if result.returncode:
+            raise RuntimeError(result.stderr.decode("utf-8", errors="replace"))
+    exclude = store / "info" / "exclude"
+    existing = exclude.read_text(encoding="utf-8") if exclude.exists() else ""
+    if ".syna/" not in existing.splitlines():
+        exclude.parent.mkdir(parents=True, exist_ok=True)
+        exclude.write_text(existing + "\n.syna/\n", encoding="utf-8")
+    return store
+
+
+def snapshot_host() -> dict | None:
+    """Serialize a host workspace snapshot against other checkpoint operations."""
+    with _host_rewind_lock:
+        return _snapshot_host()
+
+
+def _snapshot_host() -> dict | None:
+    """Snapshot the launch workspace in a separate host-side Git store."""
+    if not available_for_host():
+        return None
+    root = workspace_root()
+    try:
+        store = _ensure_host_store(root)
+    except Exception:
+        get_logger().warning("Host workspace snapshot failed", exc_info=True)
+        return None
+    nested: dict[str, str] = {}
+    try:
+        for index, repo in enumerate(_host_nested_repositories(root)):
+            index_path = store / f"nested-{index:04d}.index"
+            for command in (
+                ["add", "-A"],
+                ["write-tree"],
+            ):
+                result = _host_git(
+                    command,
+                    root,
+                    store,
+                    nested_repo=repo,
+                    index_path=index_path,
+                )
+                if result.returncode:
+                    raise RuntimeError(result.stderr.strip())
+                if command[0] == "write-tree":
+                    nested[str(repo)] = result.stdout.strip()
+        for command in (["add", "-A"], ["write-tree"]):
+            result = _host_git(command, root, store)
+            if result.returncode:
+                raise RuntimeError(result.stderr.strip())
+            if command[0] == "write-tree":
+                tree = result.stdout.strip()
+        if not TREE_HASH_PATTERN.fullmatch(tree):
+            raise RuntimeError(f"Git returned an invalid tree hash: {tree!r}")
+    except Exception:
+        get_logger().warning("Host workspace snapshot failed", exc_info=True)
+        return None
+    snapshot_value = {"tree": tree, "nested": nested}
+    with _last_trees_lock:
+        _host_last_trees[str(root)] = snapshot_value
+    return snapshot_value
+
+
+def rollback_host(tree_hash: str, nested: dict | None = None) -> bool:
+    """Serialize host workspace rollback against other checkpoint operations."""
+    with _host_rewind_lock:
+        return _rollback_host(tree_hash, nested)
+
+
+def _rollback_host(tree_hash: str, nested: dict | None = None) -> bool:
+    """Restore a host workspace snapshot; ignored files remain untouched."""
+    if not available_for_host():
+        return False
+    root = workspace_root()
+    try:
+        store = _host_store_dir(root)
+    except Exception:
+        get_logger().warning("Host workspace rollback failed", exc_info=True)
+        return False
+    commands = [
+        ["read-tree", tree_hash],
+        ["checkout-index", "-a", "-f"],
+        ["clean", "-fd"],
+    ]
+    try:
+        for command in commands:
+            result = _host_git(command, root, store)
+            if result.returncode:
+                raise RuntimeError(result.stderr.strip())
+        for repo_string, nested_tree in (nested or {}).items():
+            repo = Path(repo_string)
+            try:
+                repo.relative_to(root)
+            except ValueError as exc:
+                raise RuntimeError(
+                    f"Nested repository is outside the workspace: {repo}"
+                ) from exc
+            index_path = store / (
+                "restore-"
+                + sha256(str(repo).encode("utf-8")).hexdigest()[:16]
+                + ".index"
+            )
+            for command in (
+                ["read-tree", nested_tree],
+                ["checkout-index", "-a", "-f"],
+                ["clean", "-fd"],
+            ):
+                result = _host_git(
+                    command,
+                    root,
+                    store,
+                    nested_repo=repo,
+                    index_path=index_path,
+                )
+                if result.returncode:
+                    raise RuntimeError(result.stderr.strip())
+    except Exception:
+        get_logger().warning("Host workspace rollback failed", exc_info=True)
+        return False
+    with _last_trees_lock:
+        _host_last_trees[str(root)] = {
+            "tree": tree_hash,
+            "nested": dict(nested or {}),
+        }
+    return True
 
 
 def forget_pod(container) -> None:

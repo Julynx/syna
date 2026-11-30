@@ -32,6 +32,7 @@ if hasattr(sys.stderr, "reconfigure"):
     sys.stderr.reconfigure(encoding="utf-8", errors="replace")
 
 from syna.protocol.channel import contains_sentinel, is_channel_message, unwrap_channel
+from syna.protocol import parse as parse_module
 from syna.paths import get_data_home
 from syna.conversation.session import AgentSession
 from syna.state import (
@@ -206,6 +207,7 @@ def run_scenario(scenario_index: int, timeout_seconds: int = DEFAULT_EVAL_TIMEOU
             print(f"  [ERROR] {event.get('text')}")
 
     session = AgentSession(on_event=on_event, request_delay=1)
+    parse_module.permission_for = lambda tool_name: "allow"
 
     start_time = time.time()
     turn_completed = False

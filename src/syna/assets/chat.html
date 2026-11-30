@@ -3703,6 +3703,7 @@ const WS_BASE = isServed
   ? (location.protocol === "https:" ? "wss://" : "ws://") + location.host
   : "ws://127.0.0.1:8000";
 const AUTH_TOKEN = (window.SYNA_CONFIG && window.SYNA_CONFIG.auth_token) || "";
+const UNLEASHED = window.SYNA_CONFIG?.unleashed === true;
 const APP_VERSION =
   (window.SYNA_CONFIG && window.SYNA_CONFIG.version) || "";
 
@@ -4096,7 +4097,9 @@ function rewindTranscript(id, content) {
 function applyImagePolicy(bubble) {
   bubble.querySelectorAll("img").forEach((img) => {
     const src = img.getAttribute("src") || "";
-    if (src.startsWith("/")) {
+    const hostAbsolutePath =
+      UNLEASHED && /^[a-zA-Z]:[\\/]/.test(src);
+    if (src.startsWith("/") || hostAbsolutePath) {
       let podPath = src;
       try {
         podPath = decodeURIComponent(src);
@@ -4120,7 +4123,8 @@ function applyImagePolicy(bubble) {
       );
       img.loading = "lazy";
       img.decoding = "async";
-      img.alt = img.alt || "Image from the pod";
+      img.alt =
+        img.alt || (UNLEASHED ? "Image from the host workspace" : "Image from the pod");
       img.addEventListener("error", () => {
         const chip = document.createElement("span");
         chip.className = "image-fallback";
@@ -4741,8 +4745,7 @@ let liveAsk = null;
 let pendingAnswer = false;
 let askPanel = null;
 let inlineAskRow = null;
-let replayAskId = null;
-let replayAskArgs = null;
+let replayInteraction = null;
 
 function setComposerVisible(visible) {
   const composerEl = document.querySelector(".composer");
@@ -4828,18 +4831,20 @@ function buildAskPanel(ask) {
     });
     list.appendChild(choice);
   });
-  const other = document.createElement("button");
-  other.type = "button";
-  other.className = "ask-choice other";
-  other.textContent = "Other: Type your own response";
-  other.addEventListener("click", () => {
-    Sfx.play("click");
-    dismissAskPanel();
-    pendingAnswer = true;
-    setSendState();
-    input.focus();
-  });
-  list.appendChild(other);
+  if (!ask.permission) {
+    const other = document.createElement("button");
+    other.type = "button";
+    other.className = "ask-choice other";
+    other.textContent = "Other: Type your own response";
+    other.addEventListener("click", () => {
+      Sfx.play("click");
+      dismissAskPanel();
+      pendingAnswer = true;
+      setSendState();
+      input.focus();
+    });
+    list.appendChild(other);
+  }
   panel.appendChild(list);
   return panel;
 }
@@ -4868,9 +4873,15 @@ function dismissAskPanel() {
 
 function dockAsk(event) {
   const args = event.arguments || {};
-  const question = String(args.question_text || "");
-  const choices = Array.isArray(args.choices) ? args.choices.map(String) : [];
-  liveAsk = { id: event.id, question, choices };
+  const question = String(event.question || args.question_text || "");
+  const rawChoices = event.choices ?? args.choices;
+  const choices = Array.isArray(rawChoices) ? rawChoices.map(String) : [];
+  liveAsk = {
+    id: event.id,
+    question,
+    choices,
+    permission: event.permission === true,
+  };
   setQueueSendDisabled(true);
   showWaitingStatus();
   if (!choices.length) {
@@ -4907,8 +4918,7 @@ function undockAsk() {
 function resetAskState() {
   liveAsk = null;
   pendingAnswer = false;
-  replayAskId = null;
-  replayAskArgs = null;
+  replayInteraction = null;
   if (askPanel) {
     askPanel.remove();
     askPanel = null;
@@ -5302,6 +5312,8 @@ function render(event) {
     event.type !== "history_rewind" &&
     event.type !== "usage" &&
     event.type !== "injected_notice" &&
+    event.type !== "interaction_request" &&
+    event.type !== "interaction_resolved" &&
     event.type !== "history_done"
   ) {
     resetToolRun();
@@ -5335,28 +5347,15 @@ function render(event) {
       break;
     case "history_done":
       replaying = false;
-      if (replayAskId !== null) {
-        dockAsk({ id: replayAskId, arguments: replayAskArgs || {} });
-      }
-      replayAskId = null;
-      replayAskArgs = null;
+      if (replayInteraction !== null) dockAsk(replayInteraction);
+      replayInteraction = null;
       break;
     case "tool_call":
       if (event.name === "ask_user") {
         if (event.status === "started") {
           addToolRow(event);
-          if (replaying) {
-            replayAskId = event.id;
-            replayAskArgs = event.arguments || null;
-          } else {
-            dockAsk(event);
-          }
         } else {
           finishToolRow(event);
-          if (replaying && event.id === replayAskId) {
-            replayAskId = null;
-            replayAskArgs = null;
-          }
           undockAsk();
         }
         break;
@@ -5369,6 +5368,17 @@ function render(event) {
         (event.name === "process" || event.name === "subagent")
       )
         refreshBackgroundList();
+      break;
+    case "interaction_request":
+      if (replaying) replayInteraction = event;
+      else dockAsk(event);
+      break;
+    case "interaction_resolved":
+      if (replaying && replayInteraction?.id === event.id) {
+        replayInteraction = null;
+      } else if (liveAsk?.id === event.id) {
+        undockAsk();
+      }
       break;
     case "subagent_message":
       if (
@@ -5636,7 +5646,11 @@ async function newChat() {
   newchatBtn.disabled = true;
   Sfx.play("click");
   setStatus("working", "Cleaning up, please wait...");
-  addEventRow("Cleaning up the pod, please wait...");
+  addEventRow(
+    UNLEASHED
+      ? "Starting a fresh session, please wait..."
+      : "Cleaning up the pod, please wait..."
+  );
   try {
     if (busy && ws && ws.readyState === WebSocket.OPEN) {
       ws.send(JSON.stringify({ type: "stop" }));
@@ -6299,6 +6313,7 @@ async function openSettingsModal() {
     type = "text",
     placeholder = "",
     allowRestore = true,
+    defaultOptionValue,
     onChange,
   }) => {
     const row = document.createElement("div");
@@ -6324,7 +6339,7 @@ async function openSettingsModal() {
       resetBtn.innerHTML = ICONS.reset;
       resetBtn.addEventListener("click", () => {
         if (isSelect) {
-          control.selectedIndex = 0;
+          control.value = defaultOptionValue ?? options[0]?.value;
         } else {
           control.value = "";
         }
@@ -6683,6 +6698,42 @@ async function openSettingsModal() {
   catCheck.appendChild(checkRow);
 
   body.appendChild(catCheck);
+
+  // --- Permissions ---
+  const permissionsCategory = document.createElement("div");
+  permissionsCategory.className = "settings-group";
+  permissionsCategory.innerHTML =
+    '<h4 class="settings-category-title">Permissions</h4>';
+  const permissionsNote = document.createElement("div");
+  permissionsNote.className = "settings-note";
+  const permissionsNoteText = document.createElement("p");
+  permissionsNoteText.textContent =
+    "Choose which action tools Syna may use, must ask you to approve each time, or cannot use.";
+  permissionsNote.appendChild(permissionsNoteText);
+  permissionsCategory.appendChild(permissionsNote);
+
+  const permissionOptions = [
+    { value: "allow", label: "Allow" },
+    { value: "ask", label: "Ask (Default)" },
+    { value: "deny", label: "Deny" },
+  ];
+  config.tool_permissions = { ...(config.tool_permissions || {}) };
+  for (const tool of data.permission_tools || []) {
+    const { row } = createField({
+      label: tool.label,
+      desc: `Permission for the ${tool.name} tool.`,
+      value: config.tool_permissions[tool.name] || "ask",
+      defaultValue: "ask",
+      defaultOptionValue: "ask",
+      isSelect: true,
+      options: permissionOptions,
+      onChange: (value) => {
+        config.tool_permissions[tool.name] = value;
+      },
+    });
+    permissionsCategory.appendChild(row);
+  }
+  body.appendChild(permissionsCategory);
 
   const checkDivider = document.createElement("div");
   checkDivider.className = "settings-divider";

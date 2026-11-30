@@ -378,7 +378,9 @@ def setup_incomplete() -> bool:
         return True
     if not status["has_key"] and status["needs_key"]:
         return True
-    return not detect_engine().found
+    from .runtime import is_unleashed
+
+    return not is_unleashed() and not detect_engine().found
 
 
 def _friendly_endpoint_error(detail: str) -> str:
@@ -411,6 +413,11 @@ def sanity_check() -> dict:
     check is a one-token chat completion against the configured base
     URL, so a wrong key or URL fails here rather than mid-task.
     """
+    from .runtime import is_unleashed
+
+    if is_unleashed():
+        return _sanity_check_endpoint()
+
     engine = detect_engine()
     results = {
         "engine": {
@@ -456,6 +463,35 @@ def sanity_check() -> dict:
             entry["raw"] = raw
         results["endpoint"] = entry
     return results
+
+
+def _sanity_check_endpoint() -> dict:
+    """Check only the model endpoint when container isolation is disabled."""
+    from .config import get_env
+    from .conversation.session import create_model_client, load_base_url
+
+    get_env.cache_clear()
+    try:
+        model = (get_env().get("MODEL") or "").strip() or DEFAULT_MODEL
+        with create_model_client() as client:
+            client.chat.send(
+                model=model,
+                messages=[{"role": "user", "content": "ping"}],
+                max_tokens=8,
+            )
+    except Exception as exc:
+        raw = f"{exc}"
+        endpoint = {"ok": False, "detail": _friendly_endpoint_error(raw)}
+        if endpoint["detail"] != raw:
+            endpoint["raw"] = raw
+        return {
+            "engine": {"ok": True, "detail": "Not needed in unleashed mode."},
+            "endpoint": endpoint,
+        }
+    return {
+        "engine": {"ok": True, "detail": "Not needed in unleashed mode."},
+        "endpoint": {"ok": True, "detail": f"{load_base_url()} answered via {model}"},
+    }
 
 
 def main():

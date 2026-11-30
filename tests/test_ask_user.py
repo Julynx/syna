@@ -199,11 +199,100 @@ def test_pending_question_release_unblocks_waiter():
     assert delivered == [None]
 
 
+def test_pending_question_permission_flag_is_atomic_with_resolution():
+    """A permission answer carries its flag; a racing release cannot erase it."""
+    pending = interaction.PendingQuestion()
+    pending.open(permission=True)
+    assert pending.resolve("Allow this call")
+    assert not pending.resolve(None)
+    assert pending.take_permission()
+    assert not pending.take_permission()
+
+    plain = interaction.PendingQuestion()
+    plain.open()
+    plain.resolve("any answer")
+    assert plain.take_permission() is False
+
+
+def test_server_permission_flag_survives_a_subagent_tagged_question():
+    """A tagged subagent permission prompt is still flagged as a permission."""
+    from syna.server import SessionRecord
+
+    record = SessionRecord.__new__(SessionRecord)
+    record.pending_question = interaction.PendingQuestion()
+    record._interaction_lock = threading.Lock()
+    events = []
+    record.push = events.append
+    result = {}
+
+    def ask_permission():
+        result["answer"] = record._answer_question(
+            "[subagent 'subagent_0001'] Allow this call to read_file?",
+            ["Allow this call", "Deny this call"],
+        )
+
+    thread = threading.Thread(target=ask_permission, daemon=True)
+    thread.start()
+    deadline = time.time() + 5
+    while not record.pending_question.active and time.time() < deadline:
+        time.sleep(0.02)
+    assert events[0]["permission"] is True
+    assert record.answer_pending_question("Allow this call", include_kind=True) == (
+        True,
+        True,
+    )
+    thread.join(timeout=5)
+
+    assert result["answer"] == "Allow this call"
+    assert events[-1] == {
+        "type": "interaction_resolved",
+        "id": events[0]["id"],
+    }
+
+
+def test_server_interaction_responder_emits_request_and_resolution():
+    """The WebUI receives active and completed interaction events."""
+    from syna.server import SessionRecord
+
+    record = SessionRecord.__new__(SessionRecord)
+    record.pending_question = interaction.PendingQuestion()
+    record._interaction_lock = threading.Lock()
+    events = []
+    record.push = events.append
+    result = {}
+
+    def ask_permission():
+        result["answer"] = record._answer_question(
+            "Allow this call to execute_command?", ["Allow this call", "Deny this call"]
+        )
+
+    thread = threading.Thread(target=ask_permission, daemon=True)
+    thread.start()
+    deadline = time.time() + 5
+    while not record.pending_question.active and time.time() < deadline:
+        time.sleep(0.02)
+    assert record.pending_question.active
+    assert events[0]["type"] == "interaction_request"
+    assert events[0]["permission"] is True
+    assert record.answer_pending_question("Allow this call", include_kind=True) == (
+        True,
+        True,
+    )
+    thread.join(timeout=5)
+
+    assert result["answer"] == "Allow this call"
+    assert events[-1] == {
+        "type": "interaction_resolved",
+        "id": events[0]["id"],
+    }
+
+
 def test_cli_responder_number_picks_a_choice():
     from syna.conversation.terminal import TerminalSession
 
     terminal = TerminalSession.__new__(TerminalSession)
     terminal.pending_question = interaction.PendingQuestion()
+    terminal._interaction_lock = threading.Lock()
     printed = []
     terminal.notify = printed.append
     outcome = {}
@@ -237,6 +326,9 @@ def main():
             test_cancelled_question_fails_the_batch_and_skips_the_rest,
             test_pending_question_resolution,
             test_pending_question_release_unblocks_waiter,
+            test_pending_question_permission_flag_is_atomic_with_resolution,
+            test_server_interaction_responder_emits_request_and_resolution,
+            test_server_permission_flag_survives_a_subagent_tagged_question,
             test_cli_responder_number_picks_a_choice,
         ]
     )

@@ -51,6 +51,15 @@ Most tools execute inside a per-session Docker/Podman container (image
 a sandboxed Debian machine ("the pod") in which it can run commands and
 create files with full root access.
 
+The opt-in `--unleashed` launch mode is available on both `syna-cli` and the
+`syna`/`syna-server` web entrypoints. It skips engine setup and container
+lifecycle entirely, runs commands through the host's native shell from the
+launch directory, and routes file, process, artifact, upload, and rewind
+operations to the host. This mode has no container isolation. Its
+mode-specific system prompt, tool schemas, compaction prompt, and harness
+notices describe host paths and omit pod/Environment wording. Default mode
+continues to use the container path.
+
 ## 2. Running and operations
 
 - Web server & UI: `syna` (entry point `syna.server:main`, aliases: `syna-agent`,
@@ -58,6 +67,10 @@ create files with full root access.
   Automatically opens the first-run setup wizard if setup is incomplete.
 - CLI: `syna-cli` (entry point `syna:main`): interactive prompt `(Ask Syna):`,
   supports slash commands. Exits cleanly with guidance if configuration is missing.
+  `syna-cli --unleashed` opts into direct host execution.
+- Web server: `syna --unleashed` and `syna-server --unleashed` start the same
+  UI without creating containers. Provider setup remains required; engine
+  installation is not.
 - Setup wizard: `syna-setup` (entry point `syna.setup:main`): starts the
   web server and opens the first-run wizard at `/setup`.
 - Web UI sources live in `webui/` (see below); after editing them, regenerate
@@ -151,7 +164,10 @@ home `.env` and clears the env cache; `endpoint_needs_key` exempts
 local endpoints; `setup_incomplete()` (checked live on every request,
 so finishing the wizard flips the server in-process) requires a key
 unless local, an engine, and treats a missing MODEL as satisfied since
-the runtime falls back to `config.DEFAULT_MODEL`; `sanity_check()` runs
+the runtime falls back to `config.DEFAULT_MODEL`; in unleashed mode both
+it and `sanity_check()` bypass the engine entirely (`setup_incomplete()`
+drops the engine requirement, `sanity_check()` reports the engine probe
+as not needed without touching it). `sanity_check()` normally runs
 the engine probe, brings the engine endpoint up through
 `state.ensure_engine_ready()` (reporting a failure as data instead of
 letting the user into the chat), and a one-token chat completion against
@@ -225,6 +241,7 @@ from the canonical constants in `config.py`.
 | `checkpoints_enabled`               | Master switch for the web UI's rewind checkpoints (default `false`): when on, the workspace is snapshotted before each user message and the undo buttons appear; snapshots carry some per-message delay, hence the settings dialog's wording.                                 |
 | `auto_update`                       | Master switch for the launch-time self-update (default `true`): globally installed copies check PyPI on every launch and update automatically; `SYNA_NO_AUTO_UPDATE=1` overrides it. The mechanism lives in the `auto-self-update` dependency.                                 |
 | `max_visible_tool_calls`            | UI limit on rendered tool rows.                                                                                                                                                                                                                                               |
+| `tool_permissions`                  | Per-action-tool policy map (`allow`, `ask`, or `deny`), shared by normal and unleashed execution. Every action tool defaults to `ask`; Ask requires approval for each invocation, Allow runs it, and Deny returns a blocked-tool result. Workflow tools (`think`, `ask_user`, `wait_for`, `review_work`) are not gated. |
 | `voice_enabled`                     | Voice category toggle (default `true`): off hides the mic, disables the top-bar voice icon, and makes the speech tools report themselves as unavailable.                                                                                                                      |
 | `continuous_conversation`           | Hands-free voice mode (default `false`): in voice mode, the client reopens the microphone after each reply reaches the chat; applied through the settings GUI on Save and Restart.                                                                                            |
 | `image_generation_enabled`          | Image generation toggle (default `false`): off makes `text_to_image` report itself as unavailable; on, the model may generate images.                                                                                                                                         |
@@ -250,7 +267,8 @@ Static assets are bundled in `src/syna/assets/`: `prompt.md` (system prompt temp
 with the `{{CURRENT_DATE}}`, `{{COMMAND_TIMEOUT}}`, `{{OUTPUT_LIMIT}}` and
 `{{MAX_TOOL_CALLS}}` placeholders filled at build time; tool documentation is not duplicated
 into the prompt; the request's tool schemas carry it), `verifier_prompt.md` (system prompt for the isolated
-`review_work` reviewer), `compaction_prompt.md`, `chat.html` and `setup.html`
+`review_work` reviewer), `compaction_prompt.md`, `host_runtime_prompt.md`
+(host-only runtime instructions), `chat.html` and `setup.html`
 (web UIs), and `vendor/` (markdown-it, KaTeX, fonts, icons, logo).
 
 ### Editing the system prompt or tool docstrings
@@ -292,6 +310,22 @@ browser's encrypted-DNS settings `load_browser_doh_uri()` and
 `load_max_subagent_depth()`, `load_max_concurrent_subagents()`,
 `load_wait_for_timeout()`, and `load_check_tail_chars()`.
 
+### `src/syna/runtime.py`
+
+Stores the process-wide execution mode and launch-directory workspace.
+Normal mode keeps the existing container-backed path. Unleashed mode resolves
+relative paths from the captured launch directory, writes runtime artifacts
+under its `.syna/` directory, uses PowerShell on Windows and `/bin/sh` on
+POSIX, and provides cancellable host command and process-tree helpers.
+
+### `src/syna/permissions.py`
+
+Defines the action-tool permission list, validates the saved per-tool map,
+and supplies the default policy. Policies are shared across normal and
+unleashed modes: `allow` runs the call, `ask` requests one-time approval, and
+`deny` blocks it. New action tools must be added to `ACTION_TOOL_NAMES` and
+the bundled `tool_permissions` defaults; workflow tools are not gated.
+
 ## 4. Architecture
 
 The package is organized into three subpackages layered over a shared
@@ -331,6 +365,8 @@ Every module and the chapter that describes it:
 | `src/syna/capabilities/vision.py`           | [Capabilities](#srcsynacapabilitiesvisionpy)           |
 | `src/syna/capabilities/web_search.py`       | [The browser stack](#srcsynacapabilitiesweb_searchpy)  |
 | `src/syna/config.py`                        | [Configuration](#srcsynaconfigpy)                      |
+| `src/syna/permissions.py`                   | [Permissions](#srcsynapermissionspy)                   |
+| `src/syna/runtime.py`                       | [Runtime mode](#srcsynaruntimepy)                      |
 | `src/syna/conversation/ask.py`              | [The agent loop](#srcsynaconversationaskpy)            |
 | `src/syna/conversation/commands.py`         | [The agent loop](#srcsynaconversationcommandspy)       |
 | `src/syna/conversation/session.py`          | [The agent loop](#srcsynaconversationsessionpy)        |
@@ -373,7 +409,11 @@ Global Docker client plus per-thread container registry and per-call context.
   bind a container to the calling thread (each web session worker thread binds
   its own).
 - `get_container()` returns the thread's container, falling back to a lazily
-  created shared one for host-side use (CLI commands).
+  created shared one for host-side use (CLI commands); in unleashed mode it
+  raises, because no container exists. The module also carries the
+  `runtime_key` thread-local (`set_runtime_key` / `get_runtime_key`)
+  propagated by `parse.py`'s tool-worker dispatch so host registries are
+  namespaced per conversation.
 - `create_container()` runs the pod with `HostConfig` from
   `build_pod_host_config()`: the init process (`Init`) reaps orphaned
   background processes, and `Memory` / `PidsLimit` ceilings (`pod_memory_mb`,
@@ -679,6 +719,12 @@ Tool-call parsing and execution under native OpenRouter tool calling.
   marks the rest of the batch `skipped`. Every call receives a result row so
   every `tool_call_id` receives a matching result message. `think` produces
   a `(noted)` tool result and reports its signature via `think_signatures`.
+- **Permissions:** action tools use the validated `tool_permissions` map.
+  `allow` dispatches directly, `deny` returns an error without executing,
+  and `ask` calls the interface responder before dispatch; no responder is
+  fail-closed. `interaction.ask()` serializes prompts within an interface,
+  and the WebUI receives persistent `interaction_request` /
+  `interaction_resolved` events so pending approvals survive a reload.
 - Browser command failures (`browser` views starting with "ERROR:")
   record exit code 1, so they surface as `error` rows and stop the batch;
   `read_file`/`edit_file` translate Docker 404s into clean "No such file or
@@ -702,7 +748,8 @@ output_path)`: runs the tool in a daemon worker thread, propagating the
   ("may still be running in the background"), an anomaly, not the normal
   timeout. For `execute_command` the hung notice additionally names the
   command runtime the tool itself enforces (`command_runtime_limit_s`), so a
-  hung call is understood as the container call having stopped responding.
+  hung call is understood as the container or host process having stopped
+  responding.
   `ask_user` and `review_work` are dispatched with a `None` deadline so a
   pending question never expires, and the reviewer request is bounded by the
   model client's own timeout/retry policy instead.
@@ -755,6 +802,13 @@ description. `get_tool_definitions()` returns the schemas for all registered
 tools. Note: any `- `-prefixed docstring line is treated as an argument
 description, so non-argument bullet lists in tool docstrings must use `* `
 bullets (see `browser`) or they are pulled out of the tool description.
+With `unleashed=True`, the schemas describe native host-shell execution,
+host paths, and host artifacts without pod/Environment references; the
+default schemas remain the docstrings as written. The `execute_command`
+`&&` wording matches the resolved shell: with pwsh 7 or POSIX `sh` it
+promises `&&`, and on a Windows host with only PowerShell 5.1 it says to
+chain with `;` instead (the same conditional bullet is injected into the
+host runtime prompt).
 
 ## 6. The agent loop
 
@@ -769,6 +823,8 @@ the loop, `ask_utils.py` sends the model requests, and
 - Builds the system prompt from `assets/prompt.md`: fills `{{CURRENT_DATE}}`,
   `{{COMMAND_TIMEOUT}}` and `{{OUTPUT_LIMIT}}`. Tool documentation is not
   injected into the prompt; the request's tool schemas are the single copy.
+  In unleashed mode, `host_runtime_prompt.md` replaces the container runtime
+  instructions, and the prompt and schemas use host paths and wording.
   With `build_prompt(allegro=True)` the Allegro speed rule is appended
   under its own `## Allegro mode` h2 section, and `{{COMMAND_TIMEOUT}}`
   is reported halved, the value enforcement actually uses.
@@ -1566,6 +1622,15 @@ the `checkpoints_enabled` setting is turned on in the settings GUI.
 - **Availability** (`available_for(container)`): the recorded
   `pod_init` step result — a pod without the step (failed install) runs
   without rewind.
+- **Unleashed availability** (`available_for_host()`): checks for host Git.
+  `snapshot_host()` and `rollback_host()` use a separate bare Git store in
+  the system temporary directory, outside the launch workspace; `.syna/`
+  runtime files are excluded from snapshots. Nested repositories use
+  temporary indexes, leaving their own index and HEAD untouched. All host
+  snapshot and rollback operations serialize behind one process-global
+  lock — a deliberate correctness-first choice (per-workspace locks are a
+  future refinement), and the last-tree cache keyed per workspace is
+  bounded by the number of distinct workspaces rather than sessions.
 
 ## 8. The browser stack
 The stealth browser (Camoufox) behind `web_search` and the `browser`
@@ -1787,12 +1852,12 @@ hardened local-only boundaries.
 
 ### `src/syna/server.py`
 
-FastAPI app. One `SessionRecord` per client id owns an `AgentSession`, a
-dedicated container (registered thread-locally in the record's worker thread),
-event queues, an event log for WebSocket replay, an `ask_user` pending
+FastAPI app. One `SessionRecord` per client id owns an `AgentSession`, an
+optional dedicated container (registered thread-locally in the record's worker thread),
+event queues, an event log for WebSocket replay, a pending interaction
 question, and shared-file downloads (when a finished `share_file` event
 carries `structured_output` metadata, matched via
-`session.shared_file_metadata()`; the record copies the pod path to the host
+`session.shared_file_metadata()`; normal mode copies the pod path to the host
 and pushes a `file` event the client renders as a download; worker teardown
 releases the container and model client; `share_file` recreates the session
 temp dir if it was removed externally). The session inbox is a
@@ -1803,11 +1868,11 @@ to the session as a pending injection (delivered at the turn's next request
 boundary); when idle it simply runs as the next turn. If the container engine
 is down, the dequeued message goes back to the head of the queue and bring-up
 retries after a pause instead of the message being dropped. Messages typed while a
-pending `ask_user` question awaits are answers, not queue items. During a
-turn the record registers an
-`ask_user` responder that pushes nothing extra (the client renders the
-question from the tool call's `started` arguments) and blocks on the pending
-answer queue; the WebSocket handler resolves the question on an `answer`
+pending interaction awaits are answers, not queue items. During a
+turn the record registers an interaction responder that pushes a
+persistent `interaction_request` event and blocks on the pending answer
+queue; `interaction_resolved` closes the WebUI prompt. The WebSocket handler
+resolves the question on an `answer`
 message or treats a plain `message` as the typed answer instead of queueing a
 turn (the message's Allegro flag and client id are captured at enqueue time in
 `_inbox_item_from_message`; a `queued: true` `user_message` event docks the
@@ -1826,17 +1891,21 @@ on a reloaded page, a new chat starts from an empty log, and the
 per-request events never flood the replay cap or evict real chat rows.
 After every turn the worker re-enqueues undelivered
 injections. `stop`,
-`new-chat`, and teardown release the pending question so
+`new-chat`, and teardown release the pending interaction so
 the blocked tool unwinds as a failed call. `GET /api/image/{client_id}`
-serves pod images for inline rendering: only image files under `/workspace`
-(png/jpg/jpeg/webp/gif) are eligible, sources over 50 MB are rejected, images
+serves images for inline rendering: normal mode accepts only image files under
+`/workspace`; unleashed mode accepts images under the launch directory. Sources
+over 50 MB are rejected, images
 that fit the 1024x1024 box and stay under 5 MB are served untouched
 (animations survive), everything else is downscaled into the box and
 converted to PNG; each request gets a fresh copy (LRU-capped at 32) with
 `Cache-Control: no-store`, so regenerated images are never served stale,
 and a `download` query parameter serves the image as an attachment for the
 UI's per-image download button.
-A janitor coroutine reaps idle, disconnected sessions. `index()` serves
+A janitor coroutine reaps idle, disconnected sessions. In unleashed mode
+the worker skips container startup and teardown, uploads land in the host
+workspace, host files are copied into the session download cache, and each
+session's background registry is keyed by its runtime identity. `index()` serves
 `chat.html` and injects `window.SYNA_CONFIG` (UI limits, voice availability,
 the configured initial voice-mode state, and the per-process `auth_token`;
 `</` is escaped so no value can close the script tag early). Speech
@@ -2092,7 +2161,15 @@ drops are ignored.
   Runtime Settings, one `.settings-note` paragraph): it states the
   Allegro runtime profile with live numbers computed from the loaded
   config. Nothing in it is editable; the mode is toggled from the
-  composer.
+   composer.
+- The always-visible "Permissions" category lists every action tool with
+  an Allow/Ask/Deny dropdown. Values are shared across normal and unleashed
+  execution, default to Ask, and save through the normal settings endpoint
+  before the server restarts. Ask presents a per-invocation WebUI prompt;
+  CLI prompts use the terminal responder. Workflow tools (`think`,
+  `ask_user`, `wait_for`, `review_work`) do not have policy controls, and
+  a subagent's approval prompt is prefixed with `[subagent '<id>']` so
+  the user can tell who is asking.
 - The Voice settings category carries a "Continuous conversation"
   dropdown (server config key `continuous_conversation`, default off,
   applied on Save and Restart like every other field): in voice mode,
@@ -2414,7 +2491,10 @@ All suites are plain scripts runnable with the project venv
   workers, no-responder and malformed-argument errors, cancellation
   (batch stops, remainder skipped), the `None`-timeout exemption (a slow
   question is not detached), `PendingQuestion` resolve/release semantics,
-  and the terminal responder's number-or-text answer handling.
+  the permission flag read back atomically with the resolution (a racing
+  release cannot erase it), the server responder's request/resolution
+  events (plain and `[subagent ...]`-tagged permission questions), and
+  the terminal responder's number-or-text answer handling.
 - `tests/test_queued_messages.py`: queued messages and "Send now":
   inbox items carry the client-generated id (and None on empty content),
   the deque/condition inbox keeps FIFO order while allowing per-id

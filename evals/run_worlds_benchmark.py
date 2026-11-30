@@ -66,6 +66,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
 from syna.config import load_config
 from syna.conversation.session import AgentSession, shared_file_metadata
+from syna.interaction import InteractionError, register_responder, unregister_responder
 from syna.paths import get_data_home
 from syna.state import (
     close_docker_client,
@@ -133,6 +134,13 @@ def _project_log_path() -> Path:
     return get_data_home() / load_config().get("log_file", "syna.log")
 
 
+def _approve_action_tool(question: str, choices: list[str]) -> str:
+    """Approve action calls in the non-interactive benchmark only."""
+    if question.startswith("Allow this call to ") and "Allow this call" in choices:
+        return "Allow this call"
+    raise InteractionError("The benchmark cannot answer user questions.")
+
+
 def _count(events: list[dict], event_type: str, text: str | None = None) -> int:
     """Count events of a type, optionally matching an exact text."""
     return sum(
@@ -192,6 +200,7 @@ def run_benchmark(timeout_s: int, max_steps: int) -> int:
             persist_outputs=True,
             session_id="worlds-benchmark",
         )
+        register_responder(_approve_action_tool)
         session.max_steps_per_turn = max_steps
         print(f"model: {session.model}")
         print(f"budget: {timeout_s // 60} min, {max_steps} steps")
@@ -204,6 +213,7 @@ def run_benchmark(timeout_s: int, max_steps: int) -> int:
             print("\nkeyboard interrupt; saving what the run produced")
         finally:
             watchdog.cancel()
+            unregister_responder()
         shared = _harvest_shared_files(container, run_dir / "shared", feed.events)
     except Exception as exc:
         run_error = f"{type(exc).__name__}: {exc}"

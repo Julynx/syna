@@ -210,6 +210,31 @@ def test_spawn_runtime_cap_is_reported_and_enforced(monkeypatch):
     assert "the cap is 42 seconds" in subagent_completion_notice(capped)
 
 
+def test_spawn_tags_the_inherited_responder(monkeypatch):
+    """Subagent approval prompts carry the subagent's name."""
+    registry = fresh_registry()
+    questions = []
+
+    def parent_responder(question, choices):
+        questions.append(question)
+        return "Allow this call"
+
+    monkeypatch.setattr(subagents, "get_responder", lambda: parent_responder)
+    record, _created, _container = spawn_with_fake_session(monkeypatch, registry)
+    assert record.responder is not None
+    answer = record.responder("Allow this call to read_file?", ["Allow this call"])
+    assert answer == "Allow this call"
+    assert questions == [f"[subagent '{record.id}'] Allow this call to read_file?"]
+
+
+def test_spawn_without_a_responder_keeps_none(monkeypatch):
+    """No inherited responder stays no responder (fail-closed)."""
+    registry = fresh_registry()
+    monkeypatch.setattr(subagents, "get_responder", lambda: None)
+    record, _created, _container = spawn_with_fake_session(monkeypatch, registry)
+    assert record.responder is None
+
+
 def test_excluded_tools_list():
     assert set(SUBAGENT_EXCLUDED_TOOLS) == {
         "ask_user",
@@ -654,6 +679,8 @@ def main():
             test_concurrent_cap_error_text,
             test_goal_is_required,
             test_spawn_runs_the_turn_and_finalizes,
+            test_spawn_tags_the_inherited_responder,
+            test_spawn_without_a_responder_keeps_none,
             test_runtime_cap_ends_the_turn,
             test_excluded_tools_list,
             test_session_factory_filters_tool_schemas,

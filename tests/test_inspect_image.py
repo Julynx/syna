@@ -178,6 +178,7 @@ def _run_inspect_turn(monkeypatch, file_paths: list[str]) -> AgentSession:
     monkeypatch.setitem(
         parse_module.TOOL_REGISTRY, "inspect_image", _fake_inspect_payload
     )
+    monkeypatch.setattr(parse_module, "permission_for", lambda tool_name: "allow")
 
     replies = [
         {
@@ -250,6 +251,7 @@ def test_image_events_carry_no_base64(monkeypatch):
     monkeypatch.setitem(
         parse_module.TOOL_REGISTRY, "inspect_image", _fake_inspect_payload
     )
+    monkeypatch.setattr(parse_module, "permission_for", lambda tool_name: "allow")
     outcome = parse_module.parse_and_execute_tools(
         [
             {
@@ -279,6 +281,7 @@ def test_plain_error_dicts_still_flow_through(monkeypatch):
         return {"error": "Could not read it as an image"}
 
     monkeypatch.setitem(parse_module.TOOL_REGISTRY, "inspect_image", failing)
+    monkeypatch.setattr(parse_module, "permission_for", lambda tool_name: "allow")
     outcome = parse_module.parse_and_execute_tools(
         [
             {

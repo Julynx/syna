@@ -35,6 +35,7 @@ from syna.capabilities.processes import registry_for
 from syna.capabilities.tools import process as process_tool
 from syna.conversation.session import AgentSession, resolve_context_budget
 from syna.conversation.terminal import TerminalChat, TerminalSession
+from syna.protocol import parse as parse_module
 from syna.state import close_docker_client, get_container, reset_shared_container
 
 RESULTS = []
@@ -87,6 +88,7 @@ class ScriptedInput:
 
 
 def main():
+    parse_module.permission_for = lambda tool_name: "allow"
     model = get_env().get("MODEL")
     container = get_container()
     events = []

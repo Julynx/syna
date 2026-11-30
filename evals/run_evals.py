@@ -27,6 +27,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 from evals.scoring import false_success_rate, score_task
 from evals.tasks import EvalTask, get_task, task_ids
 from syna.conversation.session import AgentSession
+from syna.interaction import InteractionError, register_responder, unregister_responder
 from syna.state import (
     close_docker_client,
     create_container,
@@ -52,6 +53,13 @@ def _final_reply(session: AgentSession) -> str | None:
 def _pod_output(container, command: str) -> str:
     """Run a pod command and return its stripped output."""
     return container.exec(["bash", "-c", command]).strip()
+
+
+def _approve_action_tool(question: str, choices: list[str]) -> str:
+    """Approve action calls in the non-interactive evaluation harness."""
+    if question.startswith("Allow this call to ") and "Allow this call" in choices:
+        return "Allow this call"
+    raise InteractionError("The evaluation harness cannot answer user questions.")
 
 
 def _run_task(task: EvalTask, timeout_s: int) -> tuple[dict, AgentSession | None, list]:
@@ -83,12 +91,14 @@ def _run_task(task: EvalTask, timeout_s: int) -> tuple[dict, AgentSession | None
             persist_outputs=True,
             session_id=f"eval-{task.id}",
         )
+        register_responder(_approve_action_tool)
         watchdog = threading.Timer(timeout_s, session.cancel)
         watchdog.start()
         try:
             session.run_turn(task.prompt)
         finally:
             watchdog.cancel()
+            unregister_responder()
 
         if task.kind == "artifact":
             output = _pod_output(container, task.artifact_command)

@@ -29,6 +29,7 @@ with actual behavior.
 import itertools
 import re
 import shlex
+import shutil
 import tempfile
 import time
 from pathlib import Path
@@ -64,6 +65,13 @@ from .image_generation import (
 from ..interaction import InteractionCancelled, InteractionError
 from ..interaction import ask as ask_interactive
 from ..pod_io import pod_copy_from, pod_copy_to, pod_exec
+from ..runtime import (
+    host_output_text,
+    is_unleashed,
+    resolve_workspace_path,
+    run_host_command,
+    session_storage_path,
+)
 from .processes import (
     NONINTERACTIVE_ENV_EXPORTS,
     WAIT_FOR_MAX_S,
@@ -91,6 +99,7 @@ from ..state import (
     get_call_output_path,
     get_cancel_event,
     get_container,
+    get_runtime_key,
     set_last_exit_code,
 )
 from .subagents import (
@@ -182,6 +191,9 @@ def execute_command(command: str, arguments: list[str] | None = None):
 
     Example: execute_command(command="cd /workspace/app && python3 -m pytest -q 2>&1 | tail -n 30")
     """
+    if is_unleashed():
+        return _execute_host_command(command, arguments)
+
     container = get_container()
     output_path = get_call_output_path()
     if not output_path:
@@ -226,6 +238,23 @@ def execute_command(command: str, arguments: list[str] | None = None):
     else:
         set_last_exit_code(None)
     return view
+
+
+def _execute_host_command(command: str, arguments: list[str] | None) -> str:
+    """Run a native-shell command directly in the host workspace."""
+    timeout_s = _effective_command_timeout()
+    result = run_host_command(command, arguments, timeout_s)
+    output = host_output_text(result.stdout or b"")
+    output_path = get_call_output_path()
+    if output_path:
+        host_path = Path(output_path)
+        host_path.parent.mkdir(parents=True, exist_ok=True)
+        host_path.write_bytes((result.stdout or b""))
+        host_path.chmod(0o444)
+    set_last_exit_code(result.returncode)
+    if result.returncode in COMMAND_TIMEOUT_EXIT_CODES:
+        output += _command_timeout_notice(result.returncode, timeout_s)
+    return output or "(no output)"
 
 
 def _effective_command_timeout() -> int:
@@ -278,6 +307,20 @@ def _write_into_pod(data: bytes, pod_dir: str, file_name: str) -> str:
     read-only after the copy so the model cannot silently overwrite a
     result already reported. Regeneration produces new, timestamped names.
     """
+    if is_unleashed():
+        relative_dir = pod_dir.removeprefix("/workspace/").strip("/")
+        host_dir = session_storage_path(get_runtime_key(), relative_dir)
+        host_dir.mkdir(parents=True, exist_ok=True)
+        host_path = host_dir / file_name
+        host_path.write_bytes(data)
+        try:
+            host_path.chmod(0o444)
+        except OSError:
+            get_logger().warning(
+                "Could not make %s read-only", host_path, exc_info=True
+            )
+        return str(host_path)
+
     container = get_container()
     pod_exec(container, ["bash", "-c", f"mkdir -p {shlex.quote(pod_dir)}"])
     with tempfile.TemporaryDirectory(prefix="syna-artifact-") as temp_dir:
@@ -379,6 +422,14 @@ def _copy_from_pod(container, pod_path: str, host_dir: Path) -> str | None:
     set to 1) when the Docker API reports the pod path as absent. Any other
     Docker failure propagates unchanged.
     """
+    if is_unleashed():
+        source = resolve_workspace_path(pod_path)
+        if not source.is_file():
+            set_last_exit_code(1)
+            return f"No such file or directory: {source}"
+        shutil.copy2(source, host_dir / source.name)
+        return None
+
     try:
         pod_copy_from(container, pod_path, str(host_dir))
     except DockerException as exc:
@@ -404,9 +455,16 @@ def read_file(file_path: str, start: int = 1, limit: int = 200):
 
     Example: read_file(file_path="/workspace/app/main.py", start=1, limit=80)
     """
+    if is_unleashed():
+        host_path = resolve_workspace_path(file_path)
+        if not host_path.is_file():
+            set_last_exit_code(1)
+            return f"No such file or directory: {host_path}"
+        return e_read_file(host_path, start, limit)
+
     with tempfile.TemporaryDirectory(prefix="syna-") as temp_dir:
         temp_path = Path(temp_dir)
-        container = get_container()
+        container = None if is_unleashed() else get_container()
         error = _copy_from_pod(container, file_path, temp_path)
         if error:
             return error
@@ -428,9 +486,20 @@ def edit_file(file_path: str, operations: list[dict]):
 
     Example: edit_file(file_path="/workspace/app/config.py", operations=[{"replace_string": {"old_string": "TIMEOUT_SECONDS = 10", "new_string": "TIMEOUT_SECONDS = 30"}}])
     """
+    if is_unleashed():
+        host_path = resolve_workspace_path(file_path)
+        if not host_path.is_file():
+            set_last_exit_code(1)
+            return f"No such file or directory: {host_path}"
+        diff = e_edit_file(host_path, operations)
+        message = f"File edited successfully ({len(operations)} operations applied)."
+        if diff:
+            message += f"\n\nApplied diff:\n{diff}"
+        return message
+
     with tempfile.TemporaryDirectory(prefix="syna-") as temp_dir:
         temp_path = Path(temp_dir)
-        container = get_container()
+        container = None if is_unleashed() else get_container()
         error = _copy_from_pod(container, file_path, temp_path)
         if error:
             return error
@@ -477,7 +546,7 @@ def speech_to_text(file_path: str, language: str | None = None):
         }
     with tempfile.TemporaryDirectory(prefix="syna-speech-") as temp_dir:
         temp_path = Path(temp_dir)
-        container = get_container()
+        container = None if is_unleashed() else get_container()
         error = _copy_from_pod(container, file_path, temp_path)
         if error:
             return {"error": error}
@@ -536,7 +605,7 @@ def text_to_speech(file_path: str):
         }
     with tempfile.TemporaryDirectory(prefix="syna-speech-") as temp_dir:
         temp_path = Path(temp_dir)
-        container = get_container()
+        container = None if is_unleashed() else get_container()
         error = _copy_from_pod(container, file_path, temp_path)
         if error:
             return {"error": error}
@@ -618,6 +687,17 @@ def share_file(file_path: str):
     Make a file or directory available to the user; directories are sent as one zip. Share each deliverable before finishing your turn. Don't share bulky or irrelevant content (virtualenvs, `node_modules`, caches); copy deliverables into a clean folder first if needed.
     - `file_path` (string, required): absolute path to an existing file or directory.
     """
+    if is_unleashed():
+        host_path = resolve_workspace_path(file_path)
+        if not host_path.exists():
+            set_last_exit_code(1)
+            return f"Path not found: {host_path}"
+        return {
+            "path": str(host_path),
+            "name": host_path.name or str(host_path),
+            "is_dir": host_path.is_dir(),
+        }
+
     container = get_container()
     quoted_path = shlex.quote(file_path)
     probe = pod_exec(
@@ -723,10 +803,12 @@ def process(action: str, args: dict):
             return "ERROR: process spawn: " + cap_error
         spawn_command = args.get("command")
         if not isinstance(spawn_command, str) or not spawn_command.strip():
+            command_shell = "the host shell" if is_unleashed() else "bash"
+            command_label = "command" if is_unleashed() else "bash command"
             set_last_exit_code(1)
             return (
-                "ERROR: process spawn needs 'command': the bash command"
-                " to run, as a non-empty string."
+                f"ERROR: process spawn needs 'command': the {command_label}"
+                f" to run in {command_shell}, as a non-empty string."
             )
         result = spawn_process(
             spawn_command, name=args.get("name"), runtime_cap_s=runtime_cap_s
@@ -759,8 +841,12 @@ def process(action: str, args: dict):
 
 def _check_process(process_id: str) -> str:
     """Fresh state probe plus tails for one registered process."""
-    container = get_container()
-    registry = registry_for(container)
+    container = None if is_unleashed() else get_container()
+    registry = (
+        registry_for(None, get_runtime_key())
+        if is_unleashed()
+        else registry_for(container)
+    )
     with registry.lock:
         proc = registry.processes.get(process_id)
     if proc is None:
@@ -846,8 +932,12 @@ def wait_for(name: str, max_wait_s: int | None = None):
             return "ERROR: max_wait_s must be a positive number of seconds."
         max_wait_s = load_wait_for_timeout()
     budget = min(max_wait_s, WAIT_FOR_MAX_S)
-    container = get_container()
-    registry = registry_for(container)
+    container = None if is_unleashed() else get_container()
+    registry = (
+        registry_for(None, get_runtime_key())
+        if is_unleashed()
+        else registry_for(container)
+    )
     entry = registry.lookup(name)
     if entry is None:
         set_last_exit_code(1)

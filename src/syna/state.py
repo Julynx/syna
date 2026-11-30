@@ -151,6 +151,16 @@ def get_registered_container() -> Container | None:
     return getattr(_local, "container", None)
 
 
+def set_runtime_key(runtime_key: object | None) -> None:
+    """Bind the active conversation key to the calling thread."""
+    _local.runtime_key = runtime_key
+
+
+def get_runtime_key() -> object | None:
+    """Return the active conversation key, if one is bound."""
+    return getattr(_local, "runtime_key", None)
+
+
 def build_pod_host_config(
     memory_mb: int | None = None, pids_limit: int | None = None
 ) -> dict:
@@ -279,6 +289,10 @@ def create_container(shared_copy_sink=None) -> Container:
 def get_container() -> Container:
     """Return the calling thread's container, falling back to a shared one."""
     global _global_container
+    from .runtime import is_unleashed
+
+    if is_unleashed():
+        raise RuntimeError("Container access is unavailable in unleashed mode.")
     container = getattr(_local, "container", None)
     if container is not None:
         return container

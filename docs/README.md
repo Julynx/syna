@@ -26,6 +26,8 @@
 
 > **Syna has a pod,** a Debian container, and her commands run inside of it. They cannot touch your actual system. She can only see what you decide to share with her. She respects your boundaries.
 
+> **Need direct host access?** Start the server with `syna --unleashed` or the CLI with `syna-cli --unleashed`. This opts out of container isolation: commands and tools can access host files and processes from the launch directory. WebUI sessions share that directory. Review the Permissions section in Settings before use.
+
 > **Syna has a browser,** and native web search and web interaction tools, no API key required.
 
 > **Syna has a voice;** enable voice mode to talk to Syna and listen to her. She can transcribe an audio file into text, and the other way around, powered by the models of your choice.
@@ -69,6 +71,7 @@
    ```
 
    Then, open your browser and go to the following url: `http://127.0.0.1:8000`
+   To run without container isolation, use `syna --unleashed` instead.
 
    > **Stopping the server.** Press `Ctrl+C` in the terminal (or `Ctrl+Break` on
    > Windows). If nothing happens, you probably have text selected in the
@@ -127,6 +130,12 @@
    syna-cli
    ```
 
+   To run commands directly on the host without container isolation, use
+   `syna-cli --unleashed`.
+
+   The WebUI Settings modal includes **Permissions** controls for action tools.
+   Each tool defaults to **Ask**; choose **Allow** or **Deny** when appropriate.
+
 ## FAQ
 
 <details>
@@ -160,7 +169,7 @@ Any modern model with native tool calling from a supported provider: OpenRouter 
 <details>
 <summary><b>Can Syna damage my machine?</b></summary>
 
-Syna runs her commands in an isolated container. She has no direct access to your computer and can only see the files you decide to share with her. The few tools that run on your machine are hardened so they cannot access your files or execute code.
+By default, Syna runs commands in an isolated container and can only see files you share. `--unleashed` opts out of that isolation and gives tools the access of the current host user. The WebUI Permissions section can require approval for each action tool, allow it, or deny it.
 
 </details>
 

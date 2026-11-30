@@ -29,6 +29,7 @@ from ..config import (
     get_logger,
 )
 from ..pod_io import pod_copy_from
+from ..runtime import is_unleashed, resolve_workspace_path
 from ..protocol.images import image_token_cost
 from ..state import get_container
 from .imaging import fit_image_to_box
@@ -68,6 +69,24 @@ def inspect_image(file_path: str):
             )
         }
 
+    if is_unleashed():
+        source_path = resolve_workspace_path(file_path)
+        if not source_path.is_file():
+            return {"error": f"No such file or directory: {source_path}"}
+        with tempfile.TemporaryDirectory(prefix="syna-vision-") as temp_dir:
+            temp_path = Path(temp_dir)
+            source_copy = temp_path / source_path.name
+            source_copy.write_bytes(source_path.read_bytes())
+            png_path = temp_path / f"{source_path.stem or 'image'}.png"
+            try:
+                fit_image_to_box(source_copy, png_path)
+                with Image.open(png_path) as png:
+                    width, height = png.width, png.height
+            except Exception as exc:
+                return {"error": f"Could not read '{file_path}' as an image: {exc}"}
+            encoded = base64.b64encode(png_path.read_bytes()).decode("ascii")
+        return _image_result(str(source_path), width, height, encoded)
+
     with tempfile.TemporaryDirectory(prefix="syna-vision-") as temp_dir:
         temp_path = Path(temp_dir)
 
@@ -85,6 +104,12 @@ def inspect_image(file_path: str):
 
         encoded = base64.b64encode(png_path.read_bytes()).decode("ascii")
 
+    return _image_result(file_path, width, height, encoded)
+
+
+def _image_result(file_path: str, width: int, height: int, encoded: str) -> dict:
+    """Build the model attachment payload after image conversion."""
+    logger = get_logger()
     tokens = image_token_cost(width, height)
     logger.info(
         "Attached image '%s' to the session: %dx%d, %d bytes of PNG payload,"

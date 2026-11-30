@@ -286,6 +286,7 @@ def test_parse_gives_review_work_no_timeout(monkeypatch):
     from syna.protocol import parse as parse_module
 
     monkeypatch.setattr(parse_module, "execute_tool_with_timeout", fake_execute)
+    monkeypatch.setattr(parse_module, "permission_for", lambda tool_name: "allow")
     parse_and_execute_tools(
         [
             {
@@ -374,6 +375,7 @@ def test_reviewer_log_filters_only_the_pending_review_call(monkeypatch):
 def test_run_turn_wires_the_reviewer_end_to_end(monkeypatch):
     """Full run_turn: only the tool call and its result reach history."""
     from syna.conversation.session import AgentSession
+    from syna.protocol import parse as parse_module
 
     reviewed = {}
 
@@ -394,6 +396,7 @@ def test_run_turn_wires_the_reviewer_end_to_end(monkeypatch):
         return {"content": "review findings: none"}
 
     monkeypatch.setattr(verification, "ask_question", fake_ask_question)
+    monkeypatch.setattr(parse_module, "permission_for", lambda tool_name: "allow")
     monkeypatch.setattr(session_module, "create_model_client", FakeClient)
     monkeypatch.setattr(verification, "get_env", lambda: {"MODEL": "agent/main"})
 

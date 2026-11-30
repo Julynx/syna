@@ -1,6 +1,8 @@
 """FastAPI web server exposing Syna agent sessions over HTTP and WebSocket."""
 
+import argparse
 import asyncio
+import base64
 import importlib.metadata
 import ipaddress
 import json
@@ -83,6 +85,12 @@ from .conversation.session import (
 )
 from .pod_init import shared_copy_notice
 from .pod_io import pod_copy_from
+from .permissions import (
+    ACTION_TOOL_LABELS,
+    DEFAULT_TOOL_PERMISSIONS,
+    load_tool_permissions,
+    normalize_tool_permissions,
+)
 from .protocol.channel import harness_notice, unwrap_channel, wrap_channel
 from .state import (
     create_container,
@@ -90,6 +98,12 @@ from .state import (
     engine_error_text,
     register_container,
     unregister_container,
+)
+from .runtime import configure_runtime, is_unleashed
+from .runtime import (
+    resolve_workspace_path,
+    session_storage_path,
+    workspace_root,
 )
 
 CONTAINER_START_TIMEOUT_S = 120
@@ -159,10 +173,13 @@ class SessionRecord:
         self.subscribers: list[queue.Queue] = []
         self.shared: dict[str, dict] = {}
         self.pending_question = interaction.PendingQuestion()
+        self._interaction_lock = threading.Lock()
         self.image_cache: dict[str, Path] = {}
         self.tmp_dir = Path(tempfile.mkdtemp(prefix=f"syna-{client_id[:8]}-"))
         self.container = None
         self.container_ready = threading.Event()
+        if is_unleashed():
+            self.container_ready.set()
         self.container_starting = False
         self.busy = threading.Event()
         self.pending_rewind: dict | None = None
@@ -179,6 +196,20 @@ class SessionRecord:
                 get_env().get("MODEL") or DEFAULT_MODEL
             ),
         )
+        if is_unleashed():
+            registry = processes.registry_for(None, self.session.runtime_key)
+            registry.event_sink = self._on_subagent_event
+            registry.completion_sink = self._on_background_completion
+            self.push(
+                {
+                    "type": "info",
+                    "text": (
+                        "Unleashed mode is active. Tools can access host files"
+                        " and processes without container isolation. WebUI"
+                        " sessions share the launch directory."
+                    ),
+                }
+            )
         self.worker = threading.Thread(
             target=self._run_worker,
             name=f"syna-worker-{client_id[:8]}",
@@ -221,6 +252,19 @@ class SessionRecord:
         if not self.container_ready.wait(timeout=timeout):
             raise TimeoutError("Container did not start in time.")
 
+    def background_registry(self, peek: bool = False):
+        """Resolve this session's background registry for its execution mode."""
+        runtime_key = getattr(getattr(self, "session", None), "runtime_key", None)
+        if is_unleashed():
+            if peek:
+                return processes.peek_registry(None, runtime_key)
+            return processes.registry_for(None, runtime_key)
+        if self.container is None:
+            return None
+        if peek:
+            return processes.peek_registry(self.container)
+        return processes.registry_for(self.container)
+
     def share_file(self, metadata: dict):
         """Copy an shared pod path to the host and register it for download."""
         source_path = metadata["path"]
@@ -236,8 +280,16 @@ class SessionRecord:
             )
             self.tmp_dir.mkdir(parents=True)
         copy_dir.mkdir()
-        pod_copy_from(self.container, source_path, str(copy_dir))
-        source_copy = copy_dir / name
+        if is_unleashed():
+            source = resolve_workspace_path(source_path)
+            source_copy = copy_dir / name
+            if source.is_dir():
+                shutil.copytree(source, source_copy)
+            else:
+                shutil.copy2(source, source_copy)
+        else:
+            pod_copy_from(self.container, source_path, str(copy_dir))
+            source_copy = copy_dir / name
 
         if is_dir:
             archive_base = self.tmp_dir / token
@@ -266,13 +318,19 @@ class SessionRecord:
             }
         )
 
-    def answer_pending_question(self, answer: str) -> bool:
+    def answer_pending_question(
+        self, answer: str, include_kind: bool = False
+    ) -> bool | tuple[bool, bool]:
         """Deliver a client's answer to the pending ask_user question.
 
         Returns False when no question is pending, so a stale or
         duplicated answer is ignored instead of resolved twice.
         """
-        return self.pending_question.resolve(answer)
+        resolved = self.pending_question.resolve(answer)
+        permission = self.pending_question.take_permission() if resolved else False
+        if include_kind:
+            return resolved, permission
+        return resolved
 
     def release_pending_question(self) -> None:
         """Unblock a pending ask_user question with a cancellation sentinel.
@@ -289,16 +347,29 @@ class SessionRecord:
         Runs on the tool worker thread; returns the user's answer, or
         raises InteractionCancelled when the question is released.
         """
-        answers = self.pending_question.open()
-        try:
-            answer = answers.get()
-        finally:
-            self.pending_question.resolve(None)
-        if answer is None:
-            raise interaction.InteractionCancelled(
-                "The user stopped the task before answering."
+        with self._interaction_lock:
+            is_permission = "Allow this call to " in question_text
+            answers = self.pending_question.open(is_permission)
+            request_id = uuid.uuid4().hex
+            self.push(
+                {
+                    "type": "interaction_request",
+                    "id": request_id,
+                    "question": question_text,
+                    "choices": choices,
+                    "permission": is_permission,
+                }
             )
-        return answer
+            try:
+                answer = answers.get()
+            finally:
+                self.pending_question.resolve(None)
+                self.push({"type": "interaction_resolved", "id": request_id})
+            if answer is None:
+                raise interaction.InteractionCancelled(
+                    "The user stopped the task before answering."
+                )
+            return answer
 
     def teardown(self):
         """Signal the worker to stop; it releases the container and temp files."""
@@ -315,9 +386,16 @@ class SessionRecord:
         cleanly and record why. Registry entries are per-session; the
         drop keeps the host-side table from leaking them.
         """
-        if self.container is None:
+        runtime_key = getattr(getattr(self, "session", None), "runtime_key", None)
+        if self.container is None and not is_unleashed():
             return
-        registry = processes.registry_for(self.container)
+        registry = self.background_registry()
+        if is_unleashed():
+            processes.stop_running_background_work(
+                None,
+                runtime_key=runtime_key,
+                settle_timeout_s=processes.SUBAGENT_SETTLE_S,
+            )
         with registry.lock:
             records = list(registry.subagents.values())
         for record in records:
@@ -327,7 +405,10 @@ class SessionRecord:
             record.kill_requested.set()
             if record.session is not None:
                 record.session.cancel("session teardown")
-        processes.drop_registry(self.container)
+        if is_unleashed():
+            processes.drop_registry(None, runtime_key)
+        elif self.container is not None:
+            processes.drop_registry(self.container)
 
     def _on_subagent_event(self, subagent_id: str, event: dict):
         """Stream one subagent event to connected clients.
@@ -403,11 +484,7 @@ class SessionRecord:
         top-level agent) never enters here; the caller enqueues its
         notice directly.
         """
-        registry = (
-            processes.peek_registry(self.container)
-            if self.container is not None
-            else None
-        )
+        registry = self.background_registry(peek=True)
         entry = registry.lookup(parent_id) if registry is not None else None
         if entry is None:
             logger.info(
@@ -449,9 +526,7 @@ class SessionRecord:
         wait_for, check, and kill all report a finished record's final
         outcome and set its collected flag when they do.
         """
-        if self.container is None:
-            return False
-        registry = processes.peek_registry(self.container)
+        registry = self.background_registry(peek=True)
         if registry is None:
             return False
         entry = registry.lookup(background_id)
@@ -515,10 +590,10 @@ class SessionRecord:
         pod.
         """
         decorated = dict(event)
-        decorated["available"] = (
-            self.checkpoints_enabled
-            and self.container is not None
-            and rewind.available_for(self.container)
+        decorated["available"] = self.checkpoints_enabled and (
+            rewind.available_for_host()
+            if is_unleashed()
+            else self.container is not None and rewind.available_for(self.container)
         )
         return decorated
 
@@ -589,14 +664,19 @@ class SessionRecord:
         its turn. A rewind request is an inbox item like a message, so it
         runs strictly between turns.
         """
-        self._start_container()
+        if not is_unleashed():
+            self._start_container()
         try:
             while not self.shutdown.is_set():
                 item = self._next_message(timeout=1.0)
                 if item is None:
                     continue
                 if item.get("kind") == "rewind":
-                    if self.container is None and item.get("mode") == "all":
+                    if (
+                        not is_unleashed()
+                        and self.container is None
+                        and item.get("mode") == "all"
+                    ):
                         self._start_container()
                     self._execute_rewind(item)
                     continue
@@ -608,9 +688,9 @@ class SessionRecord:
                 item = self._merge_notice_batch(item)
                 if item is None:
                     continue
-                if self.container is None:
+                if not is_unleashed() and self.container is None:
                     self._start_container()
-                if self.container is None:
+                if not is_unleashed() and self.container is None:
                     self._requeue_front(item)
                     self.shutdown.wait(5.0)
                     continue
@@ -704,12 +784,23 @@ class SessionRecord:
         message then simply gets no undo button. Background notices run
         turns too but are not user messages - no snapshot, no point.
         """
-        if not self.checkpoints_enabled or self.container is None or item.get("bg_id"):
+        if (
+            not self.checkpoints_enabled
+            or (self.container is None and not is_unleashed())
+            or item.get("bg_id")
+        ):
             return None
-        snap = rewind.snapshot(self.container)
+        snap = (
+            rewind.snapshot_host()
+            if is_unleashed()
+            else rewind.snapshot(self.container)
+        )
         if snap is None:
             return None
-        return {"key": item.get("id"), "snap": snap, "pod": id(self.container)}
+        runtime_id = (
+            id(self.session.runtime_key) if is_unleashed() else id(self.container)
+        )
+        return {"key": item.get("id"), "snap": snap, "pod": runtime_id}
 
     def _run_pending_rewind(self):
         """Run the rewind a user requested while the last turn was busy.
@@ -722,7 +813,11 @@ class SessionRecord:
         if request is None:
             return
         self.pending_rewind = None
-        if request.get("mode") == "all" and self.container is None:
+        if (
+            request.get("mode") == "all"
+            and self.container is None
+            and not is_unleashed()
+        ):
             self._start_container()
         self._execute_rewind(request)
 
@@ -736,17 +831,19 @@ class SessionRecord:
         `background_done` event so the work panel stays honest
         immediately.
         """
-        return processes.stop_running_background_work(
-            self.container,
-            on_stopped=lambda kind, record, summary: self.push(
+        options = {
+            "on_stopped": lambda kind, record, summary: self.push(
                 {
                     "type": "background_done",
                     "id": record.id,
                     "kind": kind,
                     "summary": summary,
                 }
-            ),
-        )
+            )
+        }
+        if is_unleashed():
+            options["runtime_key"] = self.session.runtime_key
+        return processes.stop_running_background_work(self.container, **options)
 
     def _execute_command(self, item: dict):
         """Run one queued web slash command between turns.
@@ -792,12 +889,23 @@ class SessionRecord:
             )
             return
         if request.get("mode") == "all":
-            if self.container is None or point["pod"] != id(self.container):
+            current_runtime_id = (
+                id(self.session.runtime_key)
+                if is_unleashed()
+                else id(self.container)
+                if self.container is not None
+                else None
+            )
+            if current_runtime_id is None or point["pod"] != current_runtime_id:
                 self.push(
                     {
                         "type": "error",
                         "text": (
-                            "The pod was recreated since that message;"
+                            "The host runtime changed since that message;"
+                            " its file snapshot is unavailable. Messages can"
+                            " still be rewound."
+                            if is_unleashed()
+                            else "The pod was recreated since that message;"
                             " its file snapshot is gone. Messages can still"
                             " be rewound."
                         ),
@@ -806,9 +914,14 @@ class SessionRecord:
                 return
             stopped = self._stop_background_for_rewind()
             snap = point["snap"]
-            if not rewind.rollback(
-                self.container, snap["tree"], snap.get("nested", {})
-            ):
+            rollback_succeeded = (
+                rewind.rollback_host(snap["tree"], snap.get("nested", {}))
+                if is_unleashed()
+                else rewind.rollback(
+                    self.container, snap["tree"], snap.get("nested", {})
+                )
+            )
+            if not rollback_succeeded:
                 text = (
                     "Could not restore the workspace files;"
                     " the conversation was left unchanged."
@@ -1091,6 +1204,7 @@ def index():
         "voice": speech.client_configuration(speech_settings, config),
         "auth_token": AUTH_TOKEN,
         "version": _app_version(),
+        "unleashed": is_unleashed(),
     }
     payload = json.dumps(gui_config).replace("</", "<\\/")
     script = f"<script>window.SYNA_CONFIG = {payload};</script>"
@@ -1108,6 +1222,7 @@ def setup_page():
         "issues_url": setup.ISSUES_URL,
         "initial_config": setup.config_status(),
         "providers": setup.PROVIDERS,
+        "unleashed": is_unleashed(),
     }
     payload = json.dumps(gui_config).replace("</", "<\\/")
     script = f"<script>window.SYNA_CONFIG = {payload};</script>"
@@ -1222,21 +1337,33 @@ async def upload_file(client_id: str, file: UploadFile, dest: str | None = None)
     """Store an uploaded file on the host and copy it into the pod."""
     record = get_or_create_session(client_id)
     safe_name = Path(file.filename or "upload.bin").name
-    destination = dest or config.get("upload_dest", "/home/user/uploads")
+    destination = dest or (
+        str(session_storage_path(record.session.runtime_key, "uploads"))
+        if is_unleashed()
+        else config.get("upload_dest", "/home/user/uploads")
+    )
     try:
-        record.wait_for_container()
-        with tempfile.TemporaryDirectory(prefix="syna-upload-") as temp_dir:
-            local_path = Path(temp_dir, safe_name)
-            await asyncio.to_thread(local_path.write_bytes, await file.read())
-            await asyncio.to_thread(
-                record.container.copy_to, str(local_path), destination
-            )
+        contents = await file.read()
+        if is_unleashed():
+            host_destination = resolve_workspace_path(destination)
+            await asyncio.to_thread(host_destination.mkdir, parents=True, exist_ok=True)
+            local_path = host_destination / safe_name
+            await asyncio.to_thread(local_path.write_bytes, contents)
+            uploaded_path = str(local_path)
+        else:
+            record.wait_for_container()
+            with tempfile.TemporaryDirectory(prefix="syna-upload-") as temp_dir:
+                local_path = Path(temp_dir, safe_name)
+                await asyncio.to_thread(local_path.write_bytes, contents)
+                await asyncio.to_thread(
+                    record.container.copy_to, str(local_path), destination
+                )
+            uploaded_path = f"{destination.rstrip('/')}/{safe_name}"
     except Exception as exc:
         logger.exception("Upload failed for session %s", client_id)
         raise HTTPException(status_code=502, detail=f"Upload failed: {exc}") from exc
     record.push({"type": "file_sent", "name": safe_name, "dest": destination})
-    pod_path = f"{destination.rstrip('/')}/{safe_name}"
-    record.session.notify_file_upload(safe_name, pod_path)
+    record.session.notify_file_upload(safe_name, uploaded_path)
     return {"status": "ok", "name": safe_name, "dest": destination}
 
 
@@ -1316,13 +1443,36 @@ def background_process_output(
     whatever the process prints.
     """
     record = _sessions.get(client_id)
-    if record is None or record.container is None:
+    if record is None or (record.container is None and not is_unleashed()):
         raise HTTPException(status_code=404, detail="Unknown session.")
-    registry = processes.registry_for(record.container)
+    registry = record.background_registry()
     with registry.lock:
         proc = registry.processes.get(process_id)
     if proc is None:
         raise HTTPException(status_code=404, detail="Unknown process.")
+    if is_unleashed():
+        try:
+            stdout = Path(proc.dir, "stdout")
+            stderr = Path(proc.dir, "stderr")
+            with stdout.open("rb") as source:
+                source.seek(max(0, stdout_offset))
+                stdout_bytes = source.read()
+            with stderr.open("rb") as source:
+                source.seek(max(0, stderr_offset))
+                stderr_bytes = source.read()
+        except OSError as exc:
+            raise HTTPException(
+                status_code=404, detail="Process output is unavailable."
+            ) from exc
+        return {
+            "state": proc.state,
+            "exit_code": proc.exit_code,
+            "killed_by": proc.killed_by,
+            "stdout_size": stdout.stat().st_size,
+            "stderr_size": stderr.stat().st_size,
+            "stdout_b64": base64.b64encode(stdout_bytes).decode("ascii"),
+            "stderr_b64": base64.b64encode(stderr_bytes).decode("ascii"),
+        }
     dir_q = shlex.quote(proc.dir)
     script = "\n".join(
         [
@@ -1369,9 +1519,9 @@ def background_list(client_id: str):
     record = _sessions.get(client_id)
     if record is None:
         raise HTTPException(status_code=404, detail="Unknown session.")
-    if record.container is None:
+    if record.container is None and not is_unleashed():
         return {"processes": [], "subagents": []}
-    registry = processes.registry_for(record.container)
+    registry = record.background_registry()
     with registry.lock:
         process_rows = [
             {
@@ -1402,9 +1552,9 @@ def background_list(client_id: str):
 def background_subagent_events(client_id: str, subagent_id: str):
     """The subagent viewer's history: goal, state, and streamed events."""
     record = _sessions.get(client_id)
-    if record is None or record.container is None:
+    if record is None or (record.container is None and not is_unleashed()):
         raise HTTPException(status_code=404, detail="Unknown session.")
-    registry = processes.registry_for(record.container)
+    registry = record.background_registry()
     with registry.lock:
         record_subagent = registry.subagents.get(subagent_id)
     if record_subagent is None:
@@ -1435,6 +1585,25 @@ def serve_pod_image(client_id: str, path: str, download: bool = False):
     record = _sessions.get(client_id)
     if record is None:
         raise HTTPException(status_code=404, detail="Unknown session.")
+    if is_unleashed():
+        host_path = resolve_workspace_path(path)
+        try:
+            host_path.relative_to(workspace_root())
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=400,
+                detail="Only images inside the host workspace can be displayed.",
+            ) from exc
+        if (
+            not host_path.is_file()
+            or host_path.suffix.lower() not in SERVED_IMAGE_EXTENSIONS
+        ):
+            raise HTTPException(
+                status_code=400, detail="Only image files can be displayed."
+            )
+        return _prepare_image_copy(
+            record, str(host_path), as_attachment=download, host_source=host_path
+        )
     cleaned = normpath(path or "")
     extension = Path(cleaned).suffix.lower()
     if (
@@ -1445,11 +1614,14 @@ def serve_pod_image(client_id: str, path: str, download: bool = False):
             status_code=400,
             detail="Only image files under /workspace can be displayed.",
         )
-    return _prepare_pod_image(record, cleaned, as_attachment=download)
+    return _prepare_image_copy(record, cleaned, as_attachment=download)
 
 
-def _prepare_pod_image(
-    record, pod_path: str, as_attachment: bool = False
+def _prepare_image_copy(
+    record,
+    pod_path: str,
+    as_attachment: bool = False,
+    host_source: Path | None = None,
 ) -> FileResponse:
     """Copy, normalize, and cache one pod image for serving.
 
@@ -1463,9 +1635,13 @@ def _prepare_pod_image(
     serve_dir.mkdir(exist_ok=True)
     token_dir = serve_dir / uuid.uuid4().hex
     token_dir.mkdir()
+    source_name = host_source.name if host_source is not None else basename(pod_path)
     try:
-        pod_copy_from(record.container, pod_path, str(token_dir))
-        source = token_dir / basename(pod_path)
+        if host_source is not None:
+            shutil.copy2(host_source, token_dir / source_name)
+        else:
+            pod_copy_from(record.container, pod_path, str(token_dir))
+        source = token_dir / source_name
         if not source.is_file():
             raise FileNotFoundError(pod_path)
     except HTTPException:
@@ -1476,11 +1652,21 @@ def _prepare_pod_image(
         message = str(exc).lower()
         if "404" in message or "no such file" in message:
             raise HTTPException(
-                status_code=404, detail="Image not found in the pod."
+                status_code=404,
+                detail=(
+                    "Image not found on the host."
+                    if is_unleashed()
+                    else "Image not found in the pod."
+                ),
             ) from exc
         logger.exception("Image copy failed for session %s", record.client_id)
         raise HTTPException(
-            status_code=502, detail=f"Could not copy the image from the pod: {exc}"
+            status_code=502,
+            detail=(
+                f"Could not copy the image from the host: {exc}"
+                if is_unleashed()
+                else f"Could not copy the image from the pod: {exc}"
+            ),
         ) from exc
 
     try:
@@ -1497,7 +1683,7 @@ def _prepare_pod_image(
                         token_dir,
                         source,
                         _media_type_for(pod_path),
-                        download_name=basename(pod_path) if as_attachment else None,
+                        download_name=source_name if as_attachment else None,
                     )
     except HTTPException:
         shutil.rmtree(token_dir, ignore_errors=True)
@@ -1521,7 +1707,7 @@ def _prepare_pod_image(
         token_dir,
         target,
         "image/png",
-        download_name=basename(pod_path) if as_attachment else None,
+        download_name=source_name if as_attachment else None,
     )
 
 
@@ -1625,6 +1811,7 @@ def get_settings():
         "continuous_conversation": DEFAULT_CONTINUOUS_CONVERSATION,
         "image_generation_enabled": DEFAULT_IMAGE_GENERATION_ENABLED,
         "checkpoints_enabled": False,
+        "tool_permissions": dict(DEFAULT_TOOL_PERMISSIONS),
     }
     current_base = (env.get("BASE_URL") or "").strip()
     detected_provider = "openrouter"
@@ -1688,9 +1875,14 @@ def get_settings():
                 "checkpoints_enabled",
                 defaults["checkpoints_enabled"],
             ),
+            "tool_permissions": load_tool_permissions(),
         },
         "defaults": defaults,
         "providers": setup.PROVIDERS,
+        "permission_tools": [
+            {"name": name, "label": ACTION_TOOL_LABELS[name]}
+            for name in DEFAULT_TOOL_PERMISSIONS
+        ],
     }
 
 
@@ -1700,6 +1892,14 @@ async def save_settings(request: SettingsUpdateRequest):
     from .config import save_config
 
     env_data = request.env
+    config_updates = dict(request.config)
+    if "tool_permissions" in config_updates:
+        try:
+            config_updates["tool_permissions"] = normalize_tool_permissions(
+                config_updates["tool_permissions"]
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
     env_updates = {}
     if "api_key" in env_data:
         env_updates["OPENROUTER_API_KEY"] = env_data["api_key"].strip()
@@ -1726,8 +1926,8 @@ async def save_settings(request: SettingsUpdateRequest):
 
     setup.write_env_file(env_updates)
 
-    if request.config:
-        save_config(request.config)
+    if config_updates:
+        save_config(config_updates)
 
     load_config.cache_clear()
     global speech_settings, config
@@ -1743,7 +1943,10 @@ def _restart_argv() -> list[str]:
 
     Delegates to the shared relaunch builder with the server entry point.
     """
-    return selfupdate.relaunch_argv(SERVER_ENTRY_POINT)
+    argv = selfupdate.relaunch_argv(SERVER_ENTRY_POINT)
+    if is_unleashed() and "--unleashed" not in argv:
+        argv.append("--unleashed")
+    return argv
 
 
 def _delayed_restart():
@@ -1839,15 +2042,21 @@ def _kill_background(record: SessionRecord, message_type: str, background_id: st
 
     def run():
         try:
-            if record.container is None:
+            if record.container is None and not is_unleashed():
                 raise RuntimeError("the pod is not running")
             if message_type == "process_kill":
                 processes.kill_process(
-                    background_id, container=record.container, by="user"
+                    background_id,
+                    container=record.container,
+                    registry=record.background_registry(),
+                    by="user",
                 )
             else:
                 subagents.kill_subagent(
-                    background_id, container=record.container, by="user"
+                    background_id,
+                    container=record.container,
+                    registry=record.background_registry(),
+                    by="user",
                 )
         except Exception as exc:
             logger.exception("Modal kill failed for '%s'", background_id)
@@ -1931,10 +2140,15 @@ async def websocket_endpoint(websocket: WebSocket, client_id: str):
                 if item is None:
                     continue
                 content = item["content"]
-                if record.pending_question.active and record.answer_pending_question(
-                    content
-                ):
-                    record.push({"type": "user_message", "content": content})
+                if record.pending_question.active:
+                    resolved, was_permission = record.answer_pending_question(
+                        content, include_kind=True
+                    )
+                else:
+                    resolved, was_permission = False, False
+                if resolved:
+                    if not was_permission:
+                        record.push({"type": "user_message", "content": content})
                     continue
                 was_queued = record.busy.is_set()
                 item["was_queued"] = was_queued
@@ -1966,8 +2180,12 @@ async def websocket_endpoint(websocket: WebSocket, client_id: str):
                 choice = str(data.get("choice", "")).strip()
                 if not choice:
                     continue
-                if record.answer_pending_question(choice):
-                    record.push({"type": "user_message", "content": choice})
+                resolved, was_permission = record.answer_pending_question(
+                    choice, include_kind=True
+                )
+                if resolved:
+                    if not was_permission:
+                        record.push({"type": "user_message", "content": choice})
             elif message_type == "stop":
                 record.session.cancel()
                 record.release_pending_question()
@@ -2046,6 +2264,22 @@ def run_server(host: str, port: int) -> None:
 
 def main():
     """Start the Syna web server."""
+    parser = argparse.ArgumentParser(prog="syna")
+    parser.add_argument(
+        "--unleashed",
+        action="store_true",
+        help="run tools directly on the host without container isolation",
+    )
+    arguments = parser.parse_args()
+    configure_runtime(arguments.unleashed)
+    if arguments.unleashed:
+        warning = (
+            "Unleashed mode is active. Tools run directly on the host without"
+            " container isolation."
+        )
+        logger.warning(warning)
+        print(f"WARNING: {warning}")
+
     if selfupdate.check("syna-agent", enabled=load_auto_update_enabled()):
         return
     global AUTH_TOKEN

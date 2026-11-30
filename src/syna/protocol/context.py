@@ -30,6 +30,7 @@ from .channel import (
     wrap_channel,
 )
 from .user_messages import ARCHIVE_MARKER_PATTERN
+from ..runtime import is_unleashed
 
 RESULT_BLOCK_PATTERN = re.compile(r"(<result\s[^>]*>)(.*?)(</result>)", re.DOTALL)
 SAVED_TO_PATTERN = re.compile(r'saved_to="([^"]+)"')
@@ -243,9 +244,10 @@ def elide_archived_user_messages(
         ):
             continue
         head = content[:head_chars].rstrip()
+        location = "on the host at" if is_unleashed() else "in the pod at"
         replacement = (
             f"{head}\n[... {USER_ELISION_MARKER}; the full verbatim text"
-            f" is archived in the pod at {match.group('path')} ...]"
+            f" is archived {location} {match.group('path')} ...]"
         )
         savings = estimate_tokens(content) - estimate_tokens(replacement)
         threshold = _rewrite_threshold(
@@ -288,10 +290,11 @@ def elide_images(
             continue
         if not isinstance(message.get("content"), list):
             continue
+        location = "on the host at" if is_unleashed() else "in the pod at"
         replacement = wrap_channel(
             "HARNESS_NOTICE",
             harness_notice(
-                f"[{IMAGE_ELIDED_MARKER}; the file remains in the pod at"
+                f"[{IMAGE_ELIDED_MARKER}; the file remains {location}"
                 f" {message['image_path']}]"
             ),
         )

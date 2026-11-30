@@ -1,10 +1,22 @@
 """Application entrypoint for Syna AI agent."""
 
+import argparse
 import sys
 
 
 def main() -> None:
     """Start the interactive agent loop."""
+    from .runtime import configure_runtime
+
+    parser = argparse.ArgumentParser(prog="syna-cli")
+    parser.add_argument(
+        "--unleashed",
+        action="store_true",
+        help="run tools directly on the host without container isolation",
+    )
+    arguments = parser.parse_args()
+    configure_runtime(arguments.unleashed)
+
     import selfupdate
 
     from .config import load_auto_update_enabled
@@ -24,8 +36,13 @@ def main() -> None:
         sys.exit(0)
     finally:
         try:
-            print("  + (Cleaning up container and shutting down, please wait...)")
-            close_docker_client()
-            print("  + (Cleanup finished. Goodbye!)\n")
+            from .runtime import is_unleashed
+
+            if not is_unleashed():
+                print("  + (Cleaning up container and shutting down, please wait...)")
+                close_docker_client()
+                print("  + (Cleanup finished. Goodbye!)\n")
+            else:
+                print("  + (Goodbye!)\n")
         except KeyboardInterrupt:
             pass

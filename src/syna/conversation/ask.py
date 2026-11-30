@@ -160,11 +160,15 @@ def check_setup() -> None:
             print("    Missing API key in .env.")
         elif not status["has_model"]:
             print("    Missing MODEL in .env.")
-        elif not setup.detect_engine().found:
+        elif not _unleashed() and not setup.detect_engine().found:
             print("    No container engine (Podman or Docker) found on your system.")
         print("\n    To configure Syna through the first-run wizard, run:")
-        print("      syna         (starts the web server and opens the wizard)")
-        print("      syna-setup   (opens the wizard directly)\n")
+        if _unleashed():
+            print("      syna --unleashed (starts the web server without a container)")
+        else:
+            print("      syna         (starts the web server and opens the wizard)")
+            print("      syna-setup   (opens the wizard directly)")
+        print()
         print(
             f"    Or configure your settings manually in:\n      {get_data_home() / '.env'}\n"
         )
@@ -185,3 +189,10 @@ def ask_loop():
     )
     with patch_stdout():
         chat.run()
+
+
+def _unleashed() -> bool:
+    """Whether startup is using direct host execution."""
+    from ..runtime import is_unleashed
+
+    return is_unleashed()

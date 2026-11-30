@@ -4,6 +4,7 @@
    review), a closing sanity check, and friendly modal dialogs for unexpected errors. */
 
 const CONFIG = window.SYNA_CONFIG || {};
+const UNLEASHED = CONFIG.unleashed === true;
 const ISSUES_URL = CONFIG.issues_url || "https://github.com/Julynx/syna/issues";
 const INITIAL = CONFIG.initial_config || {};
 
@@ -545,8 +546,9 @@ const STEPS = [
       );
       bodyEl.appendChild(
         para(
-          "Pressing the button runs a final sanity check: the container" +
-            " engine and one small request to your provider.",
+          UNLEASHED
+            ? "Pressing the button runs a final sanity check with one small request to your provider."
+            : "Pressing the button runs a final sanity check: the container engine and one small request to your provider.",
           "fineprint",
         ),
       );
@@ -577,6 +579,7 @@ function actionButton(label, onClick, variant = "ghost") {
 }
 
 function depsSatisfied() {
+  if (UNLEASHED) return true;
   if (!detection) return false;
   const platform = detection.platform;
   if (platform === "win32" && !detection.wsl.found) return false;
@@ -591,6 +594,12 @@ function depsSatisfied() {
 }
 
 function renderDependencies(result) {
+  if (UNLEASHED) {
+    bodyEl.appendChild(
+      para("Direct host execution is enabled; no container setup is needed."),
+    );
+    return;
+  }
   const platform = result.platform;
   const rows = document.createElement("div");
   rows.className = "checklist";
