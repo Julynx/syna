@@ -1630,7 +1630,14 @@ the `checkpoints_enabled` setting is turned on in the settings GUI.
 - **Availability** (`available_for(container)`): the recorded
   `pod_init` step result — a pod without the step (failed install) runs
   without rewind.
-- **Unleashed availability** (`available_for_host()`): checks for host Git.
+- **Unleashed availability** (`available_for_host()`): **disabled while
+  running unleashed** — the workspace is the launch directory, and a
+  "Messages & workspace" rollback would rewrite and delete across it
+  (catastrophic when that directory is the user's home), so the gate
+  reports unavailable: no snapshots are taken, the WebUI hides the rewind
+  buttons, the CLI `/undo` stays inert, and the settings API reports
+  checkpoints as off and refuses to enable them. The machinery below
+  keeps its tests behind a gate override for a future re-enable.
   `snapshot_host()` and `rollback_host()` use a separate bare Git store in
   the system temporary directory, outside the launch workspace; `.syna/`
   runtime files are excluded from snapshots. When the launch directory is
