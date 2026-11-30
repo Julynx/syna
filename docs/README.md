@@ -24,9 +24,7 @@
 
 ## You're getting the full kit
 
-> **Syna has a pod,** a Debian container, and her commands run inside of it. They cannot touch your actual system. She can only see what you decide to share with her. She respects your boundaries.
-
-> **Need direct host access?** Start the server with `syna --unleashed` or the CLI with `syna-cli --unleashed`. This opts out of container isolation: commands and tools can access host files and processes from the launch directory. WebUI sessions share that directory. Review the Permissions section in Settings before use.
+> **Syna has a pod,** a Debian container, and her commands run inside of it. They cannot touch your actual system. She can only see what you decide to share with her. She respects your boundaries. Direct host access is available too, via `--unleashed`.
 
 > **Syna has a browser,** and native web search and web interaction tools, no API key required.
 
