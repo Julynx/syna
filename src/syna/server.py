@@ -113,6 +113,9 @@ JANITOR_INTERVAL_S = 15
 CONTAINER_STARTING_TEXT = "Starting the container engine, please wait..."
 NEW_CHAT_STOP_TIMEOUT_S = 20
 IMAGE_CACHE_LIMIT = 32
+# Uploads buffer fully in RAM before landing in the pod or workspace;
+# the cap keeps one request from spiking the process's memory.
+MAX_UPLOAD_BYTES = 512 * 1024 * 1024
 SERVER_ENTRY_POINT = "syna-server"
 DEFAULT_SHUTDOWN_GRACE_SECONDS = 10
 
@@ -146,6 +149,20 @@ SERVED_IMAGE_EXTENSIONS = {
     ".webp": "image/webp",
     ".gif": "image/gif",
 }
+
+# The bundled UI assets are read-only for the process; caching the text
+# keeps every page load from re-reading 200+ KB from disk.
+_ui_html_cache: dict[str, str] = {}
+
+
+def _ui_html(name: str) -> str:
+    """Return a bundled UI asset's text, read once per process."""
+    html = _ui_html_cache.get(name)
+    if html is None:
+        html = read_asset_text(name)
+        _ui_html_cache[name] = html
+    return html
+
 
 config = load_config()
 logger = get_logger()
@@ -1055,24 +1072,32 @@ async def lifespan(app: FastAPI):
 
 
 async def _janitor_loop():
-    """Tear down sessions left disconnected and idle past the timeout."""
+    """Tear down sessions left disconnected and idle past the timeout.
+
+    One loop for the server's lifetime: a raising teardown is logged
+    and skipped, because a dead janitor would leak every later
+    disconnected session permanently.
+    """
     timeout_s = config.get("session_idle_timeout_min", 15) * 60
     while True:
         await asyncio.sleep(JANITOR_INTERVAL_S)
-        now = time.time()
-        with _registry_lock:
-            stale = [
-                client_id
-                for client_id, record in _sessions.items()
-                if not record.connected
-                and not record.busy.is_set()
-                and now - record.last_activity > timeout_s
-            ]
+        try:
+            now = time.time()
+            with _registry_lock:
+                stale = [
+                    client_id
+                    for client_id, record in _sessions.items()
+                    if not record.connected
+                    and not record.busy.is_set()
+                    and now - record.last_activity > timeout_s
+                ]
+                for client_id in stale:
+                    _sessions[client_id].teardown()
+                    _sessions.pop(client_id)
             for client_id in stale:
-                _sessions[client_id].teardown()
-                _sessions.pop(client_id)
-        for client_id in stale:
-            logger.info("Reaped idle session %s", client_id)
+                logger.info("Reaped idle session %s", client_id)
+        except Exception:
+            logger.exception("Session janitor pass failed; continuing.")
 
 
 app = FastAPI(lifespan=lifespan)
@@ -1199,7 +1224,7 @@ def index():
     The config payload escapes `</` so no injected value can close the
     script tag early; AUTH_TOKEN is url-safe anyway, but the config
     shape is user-editable."""
-    html = read_asset_text("chat.html")
+    html = _ui_html("chat.html")
     gui_config = {
         "max_visible_tool_calls": config.get("max_visible_tool_calls", 3),
         "voice": speech.client_configuration(speech_settings, config),
@@ -1217,7 +1242,7 @@ def setup_page():
     """Serve the first-run setup wizard; redirect to chat when done."""
     if not setup.setup_incomplete():
         return RedirectResponse("/")
-    html = read_asset_text("setup.html")
+    html = _ui_html("setup.html")
     gui_config = {
         "auth_token": AUTH_TOKEN,
         "issues_url": setup.ISSUES_URL,
@@ -1259,17 +1284,21 @@ async def save_setup_config(request: SetupConfigRequest):
     elif request.provider in setup.PROVIDERS:
         preset = setup.PROVIDERS[request.provider]
         base_url = preset["base_url"]
-        if preset["needs_key"] and not request.api_key.strip():
+        submitted_key = request.api_key.strip()
+        if setup.submitted_key_is_mask(submitted_key):
+            # The masked placeholder means "keep the stored key"; the
+            # stored one satisfies the key requirement.
+            submitted_key = ""
+        stored_key = (
+            dotenv_values(get_data_home() / ".env").get("OPENROUTER_API_KEY") or ""
+        ).strip()
+        if preset["needs_key"] and not submitted_key and not stored_key:
             raise HTTPException(
                 status_code=400,
                 detail=f"An API key is required for {preset['name']}.",
             )
         key_prefix = preset.get("key_prefix", "")
-        if (
-            key_prefix
-            and request.api_key.strip()
-            and not request.api_key.strip().startswith(key_prefix)
-        ):
+        if key_prefix and submitted_key and not submitted_key.startswith(key_prefix):
             raise HTTPException(
                 status_code=400,
                 detail=(
@@ -1287,8 +1316,13 @@ async def save_setup_config(request: SetupConfigRequest):
         "MODEL": request.model.strip(),
         "BASE_URL": base_url,
     }
-    if request.api_key.strip():
-        env_updates["OPENROUTER_API_KEY"] = request.api_key.strip()
+    submitted_key = request.api_key.strip()
+    if setup.submitted_key_is_mask(submitted_key):
+        # The masked placeholder round-tripped unchanged: keep the
+        # stored key instead of writing the mask into .env.
+        submitted_key = ""
+    if submitted_key:
+        env_updates["OPENROUTER_API_KEY"] = submitted_key
     if request.stt_model:
         env_updates["STT_MODEL"] = request.stt_model.strip()
     if request.tts_model:
@@ -1300,7 +1334,7 @@ async def save_setup_config(request: SetupConfigRequest):
     if request.thinking_effort:
         env_updates["THINKING_EFFORT"] = request.thinking_effort.strip()
 
-    env_path = setup.write_env_file(env_updates)
+    env_path = await asyncio.to_thread(setup.write_env_file, env_updates)
     logger.info("Setup wrote %s", env_path)
     return {"status": "ok", "path": str(env_path)}
 
@@ -1313,24 +1347,32 @@ def setup_detect():
 
 @app.post("/setup/api/install/{dependency}")
 async def setup_install(dependency: str):
-    """Try to install one dependency; report the outcome as data."""
+    """Try to one dependency install; report the outcome as data.
+
+    Installers run blocking subprocesses for up to minutes; they run on
+    a worker thread so the event loop keeps serving other sessions.
+    """
     installers = {"podman": setup.install_podman, "docker": setup.install_docker}
     if dependency == "wsl":
-        found, tail, reboot = setup.install_wsl()
+        found, tail, reboot = await asyncio.to_thread(setup.install_wsl)
         return {
             "status": "reboot_required" if reboot else ("ok" if found else "failed"),
             "log": tail,
         }
     if dependency not in installers:
         raise HTTPException(status_code=404, detail="Unknown dependency.")
-    found, tail = installers[dependency]()
+    found, tail = await asyncio.to_thread(installers[dependency])
     return {"status": "ok" if found else "failed", "log": tail}
 
 
 @app.post("/setup/api/sanity")
 async def setup_sanity():
-    """Run the closing sanity check: engine + one-token chat completion."""
-    return setup.sanity_check()
+    """Run the closing sanity check: engine + one-token chat completion.
+
+    The check brings the engine up and makes a network call; it runs on
+    a worker thread to keep the event loop responsive.
+    """
+    return await asyncio.to_thread(setup.sanity_check)
 
 
 @app.post("/api/upload/{client_id}")
@@ -1343,16 +1385,27 @@ async def upload_file(client_id: str, file: UploadFile, dest: str | None = None)
         if is_unleashed()
         else config.get("upload_dest", "/home/user/uploads")
     )
+    if file.size is not None and file.size > MAX_UPLOAD_BYTES:
+        raise HTTPException(
+            status_code=413,
+            detail="That file is too large to upload through the chat UI.",
+        )
     try:
         contents = await file.read()
         if is_unleashed():
             host_destination = resolve_workspace_path(destination)
+            # Uploads are a workspace-confined operation: a dest
+            # pointing outside the launch directory (absolute path or
+            # ../) is refused instead of written anywhere on the host.
+            host_destination.relative_to(workspace_root())
             await asyncio.to_thread(host_destination.mkdir, parents=True, exist_ok=True)
             local_path = host_destination / safe_name
             await asyncio.to_thread(local_path.write_bytes, contents)
             uploaded_path = str(local_path)
         else:
-            record.wait_for_container()
+            # A cold container start blocks up to two minutes; keep it
+            # off the event loop so the rest of the server stays live.
+            await asyncio.to_thread(record.wait_for_container)
             with tempfile.TemporaryDirectory(prefix="syna-upload-") as temp_dir:
                 local_path = Path(temp_dir, safe_name)
                 await asyncio.to_thread(local_path.write_bytes, contents)
@@ -1360,6 +1413,13 @@ async def upload_file(client_id: str, file: UploadFile, dest: str | None = None)
                     record.container.copy_to, str(local_path), destination
                 )
             uploaded_path = f"{destination.rstrip('/')}/{safe_name}"
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail="Upload destination must stay inside the workspace.",
+        ) from exc
+    except HTTPException:
+        raise
     except Exception as exc:
         logger.exception("Upload failed for session %s", client_id)
         raise HTTPException(status_code=502, detail=f"Upload failed: {exc}") from exc
@@ -1784,6 +1844,27 @@ class SettingsUpdateRequest(BaseModel):
     config: dict[str, Any]
 
 
+# Config keys the settings modal may change. Anything else is refused:
+# save_config merges whatever it is given, and keys like server_host or
+# log_file are security-relevant (the former re-exposes the server to
+# the network and disables the Host check).
+SETTINGS_CONFIG_KEYS = frozenset(
+    {
+        "max_steps_per_turn",
+        "command_timeout_s",
+        "tool_call_timeout_s",
+        "pod_memory_mb",
+        "context_budget_tokens",
+        "max_command_output_chars",
+        "voice_enabled",
+        "continuous_conversation",
+        "image_generation_enabled",
+        "checkpoints_enabled",
+        "tool_permissions",
+    }
+)
+
+
 @app.get("/api/settings")
 def get_settings():
     """Return all current settings, recommended defaults, and provider presets."""
@@ -1827,7 +1908,9 @@ def get_settings():
     return {
         "env": {
             "provider": detected_provider,
-            "api_key": (env.get("OPENROUTER_API_KEY") or "").strip(),
+            "api_key": setup.mask_api_key(
+                (env.get("OPENROUTER_API_KEY") or "").strip()
+            ),
             "base_url": current_base,
             "model": (env.get("MODEL") or "").strip(),
             "thinking_effort": (env.get("THINKING_EFFORT") or "").strip()
@@ -1902,6 +1985,12 @@ async def save_settings(request: SettingsUpdateRequest):
 
     env_data = request.env
     config_updates = dict(request.config)
+    unknown_keys = sorted(set(config_updates) - SETTINGS_CONFIG_KEYS)
+    if unknown_keys:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unknown or disallowed config keys: {', '.join(unknown_keys)}.",
+        )
     if is_unleashed() and config_updates.get("checkpoints_enabled"):
         raise HTTPException(
             status_code=400,
@@ -1920,7 +2009,11 @@ async def save_settings(request: SettingsUpdateRequest):
             raise HTTPException(status_code=400, detail=str(exc)) from exc
     env_updates = {}
     if "api_key" in env_data:
-        env_updates["OPENROUTER_API_KEY"] = env_data["api_key"].strip()
+        api_key = env_data["api_key"].strip()
+        # A submitted masked placeholder means "keep the stored key";
+        # writing it (or clearing it) would clobber the real secret.
+        if not setup.submitted_key_is_mask(api_key):
+            env_updates["OPENROUTER_API_KEY"] = api_key
     if "base_url" in env_data:
         env_updates["BASE_URL"] = env_data["base_url"].strip()
     if "model" in env_data:
@@ -1942,16 +2035,18 @@ async def save_settings(request: SettingsUpdateRequest):
     if "image_model" in env_data:
         env_updates["IMAGE_MODEL"] = env_data["image_model"].strip()
 
-    setup.write_env_file(env_updates)
+    # Disk writes and browser teardown are blocking; run them off the
+    # event loop so other sessions' WebSockets stay live.
+    await asyncio.to_thread(setup.write_env_file, env_updates)
 
     if config_updates:
-        save_config(config_updates)
+        await asyncio.to_thread(save_config, config_updates)
 
     load_config.cache_clear()
     global speech_settings, config
     config = load_config()
     speech_settings = speech.load_speech_settings()
-    _reset_browser()
+    await asyncio.to_thread(_reset_browser)
     _spawn_restart()
     return {"status": "ok", "restarting": True}
 
@@ -2047,6 +2142,9 @@ async def _pump_events(subscriber: queue.Queue, websocket: WebSocket):
         try:
             await websocket.send_json(event)
         except Exception:
+            # A closed or stalled socket ends the pump; say so, since a
+            # silently dead pump leaves the queue growing behind it.
+            logger.info("Event pump stopped for a closed WebSocket.", exc_info=True)
             return
 
 

@@ -9,6 +9,7 @@ each step on its configuration keys and fails open.
 """
 
 import base64
+import shlex
 import sys
 import tempfile
 from pathlib import Path
@@ -146,17 +147,30 @@ def test_step_command_carries_script_and_stamp():
     command = pod_init.step_command(step)
     assert command[0] == "bash" and command[1] == "-c"
     inner = command[2]
-    assert (
-        "base64 -d" in inner
-        and "DOH_STAMP='sdns://abc'" in inner
-        and "DOH_STAMP_ALT='sdns://def'" in inner
-    )
+    assert "base64 -d" in inner
+    assert all(marker in inner for marker in ("sdns://abc", "sdns://def"))
     b64 = inner.split("echo ")[1].split(" |")[0]
     script = base64.b64decode(b64).decode()
     assert script == pod_init.asset_path(step.asset).read_text(encoding="utf-8")
     assert "dnscrypt-proxy" in script
     assert "/root/.curlrc" in script and "http3" in script
     assert "syna-doh-alt" in script and "bootstrap_resolvers" in script
+
+
+def test_step_command_quotes_env_values_against_shell_breakout():
+    """Env values are quoted, so a quote inside one cannot escape into
+    the surrounding bash -c (config-controlled values)."""
+    payload = "sdns://abc'; rm -rf /; echo '"
+    step = pod_init.PodInitStep(
+        name="doh",
+        asset="pod_doh_setup.sh",
+        env={"DOH_STAMP": payload},
+        enabled=True,
+    )
+    inner = pod_init.step_command(step)[2]
+    # The old single-quote interpolation would embed the payload raw:
+    assert f"DOH_STAMP={payload}" not in inner
+    assert shlex.quote(payload) in inner
 
 
 class _SentinelContainer:

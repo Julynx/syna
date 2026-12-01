@@ -127,6 +127,7 @@ def test_setup_incomplete_matrix(monkeypatch):
     monkeypatch.setattr(
         setup_module, "detect_engine", lambda: setup_module.DetectResult("engine", True)
     )
+    setup_module.reset_setup_check_cache()
     assert not setup_module.setup_incomplete()
 
     monkeypatch.setattr(
@@ -134,6 +135,7 @@ def test_setup_incomplete_matrix(monkeypatch):
         "detect_engine",
         lambda: setup_module.DetectResult("engine", False),
     )
+    setup_module.reset_setup_check_cache()
     assert setup_module.setup_incomplete(), "a missing engine sends the wizard"
 
     monkeypatch.setattr(
@@ -150,6 +152,7 @@ def test_setup_incomplete_matrix(monkeypatch):
     monkeypatch.setattr(
         setup_module, "detect_engine", lambda: setup_module.DetectResult("engine", True)
     )
+    setup_module.reset_setup_check_cache()
     assert setup_module.setup_incomplete(), "a missing key sends the wizard"
 
     monkeypatch.setattr(
@@ -163,6 +166,7 @@ def test_setup_incomplete_matrix(monkeypatch):
             "needs_key": False,
         },
     )
+    setup_module.reset_setup_check_cache()
     assert not setup_module.setup_incomplete(), "local endpoints need no key"
 
 

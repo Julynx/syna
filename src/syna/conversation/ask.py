@@ -129,6 +129,8 @@ def _print_event(event):
         print(f"  + │Background {kind_name} '{background_id}': {summary}")
     elif kind == "error":
         print(f"\n  ! ({event['text']})")
+    elif kind == "info":
+        print(f"  + ({event['text']})")
 
 
 def _create_conversation() -> TerminalSession:

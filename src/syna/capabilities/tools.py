@@ -858,8 +858,13 @@ def _check_process(process_id: str) -> str:
         set_last_exit_code(1)
         return f"ERROR: could not read the process output: {exc}"
     if state != "running":
-        adopt_end_time(proc, state, ended)
-        proc.outcome_collected = True
+        # The exactly-once completion notice depends on this flag being
+        # read and written under the registry lock (see
+        # _finalize_process); a check racing the watcher could
+        # double-fire or drop the notice otherwise.
+        with registry.lock:
+            adopt_end_time(proc, state, ended)
+            proc.outcome_collected = True
     return format_process_report(proc, state, stdout, stderr)
 
 

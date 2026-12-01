@@ -1142,7 +1142,9 @@ class BrowserSession:
             if self._is_neutralized_url(url):
                 await self._fulfill_empty_script(route)
                 return
-            decision = net_guard.check_url(url)
+            decision = await asyncio.get_running_loop().run_in_executor(
+                None, net_guard.check_url, url
+            )
             if decision.allowed:
                 await route.continue_()
                 return
@@ -1343,6 +1345,15 @@ class BrowserSession:
         if len(text) <= self.max_chars:
             return text
         cut_at = text.rfind("\n", 0, self.max_chars)
+        if cut_at <= 0:
+            # No line break inside the kept window (minified HTML, JSON):
+            # cut at the cap, or rfind's -1 would return the whole text.
+            cut_at = self.max_chars
+            dropped = len(text) - cut_at
+            return (
+                text[:cut_at] + f"\n... [{dropped} more characters truncated; scroll,"
+                " use viewport_only, or read(ref)]"
+            )
         dropped = text[cut_at:].count("\n")
         return (
             text[:cut_at]

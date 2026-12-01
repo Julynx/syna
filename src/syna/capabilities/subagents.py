@@ -662,8 +662,12 @@ def check_subagent(
         get_logger().exception("Subagent '%s' artifact copy failed", record.id)
     runtime = time.time() - record.started
     if record.state != "running":
-        runtime = _ended_runtime_s(record)
-        record.outcome_collected = True
+        # Same exactly-once contract as _check_process: the flag flip
+        # races the watcher's _finalize_subagent unless it holds the
+        # registry lock.
+        with registry.lock:
+            runtime = _ended_runtime_s(record)
+            record.outcome_collected = True
     max_depth = load_max_subagent_depth()
     if record.state == "running":
         header = (

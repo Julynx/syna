@@ -32,7 +32,9 @@ _call_counter = itertools.count(1)
 _exit_stack: ExitStack | None = None
 client: DockerClient | None = None
 _global_container: Container | None = None
-_init_lock = threading.Lock()
+# Reentrant: get_container holds it across create_container, which
+# internally re-enters through init_docker_client and the self-heal.
+_init_lock = threading.RLock()
 
 
 def next_call_index() -> int:
@@ -287,7 +289,12 @@ def create_container(shared_copy_sink=None) -> Container:
 
 
 def get_container() -> Container:
-    """Return the calling thread's container, falling back to a shared one."""
+    """Return the calling thread's container, falling back to a shared one.
+
+    The shared pod is created under `_init_lock`: a check-then-act race
+    outside it let two cold-starting sessions each spin up a container,
+    with one assigned and the other leaked running forever.
+    """
     global _global_container
     from .runtime import is_unleashed
 
@@ -297,7 +304,9 @@ def get_container() -> Container:
     if container is not None:
         return container
     if _global_container is None:
-        _global_container = create_container()
+        with _init_lock:
+            if _global_container is None:
+                _global_container = create_container()
     return _global_container
 
 

@@ -24,6 +24,7 @@ import tempfile
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from functools import lru_cache
 from pathlib import Path, PurePosixPath
 
 from ..capabilities.browser import browser_deadline_s
@@ -108,8 +109,13 @@ class ParseOutcome:
     tool_cap_dropped: int = 0
 
 
+@lru_cache(maxsize=1)
 def _tool_signatures() -> dict[str, dict]:
-    """Return the parsed signature metadata of every tool, keyed by name."""
+    """Return the parsed signature metadata of every tool, keyed by name.
+
+    Cached: the metadata comes from an AST parse of tools.py, which is
+    static for the life of the process, and this ran once per tool call.
+    """
     from .inspect_module import get_function_metadata
 
     tools_path = _tools_module_path()

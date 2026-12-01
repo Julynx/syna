@@ -156,7 +156,9 @@ def step_command(step: PodInitStep) -> list[str]:
     """
     script = asset_path(step.asset).read_text(encoding="utf-8")
     script = base64.b64encode(script.encode()).decode()
-    env_prefix = " ".join(f"{key}='{value}'" for key, value in step.env.items())
+    env_prefix = " ".join(
+        f"{key}={shlex.quote(value)}" for key, value in step.env.items()
+    )
     inner = (
         f"echo {script} | base64 -d > /tmp/syna_pod_init_{step.name}.sh"
         f" && {env_prefix} bash /tmp/syna_pod_init_{step.name}.sh"

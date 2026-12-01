@@ -2,6 +2,7 @@
 
 import json
 import logging
+import logging.handlers
 import math
 import os
 import re
@@ -13,6 +14,11 @@ from typing import Any
 from dotenv import dotenv_values
 
 from .paths import asset_path, get_data_home, read_asset_text
+
+# Log rotation: the file logger captures tool outputs, so it can grow
+# without bound; 3 rotating files of 16 MB cap the disk cost.
+LOG_MAX_BYTES = 16 * 1024 * 1024
+LOG_BACKUP_COUNT = 2
 
 DEFAULT_COMMAND_TIMEOUT_S = 50
 DEFAULT_TOOL_CALL_TIMEOUT_S = 60
@@ -367,6 +373,22 @@ def save_config(updates: dict[str, Any]) -> Path:
             with open(config_path, "r", encoding="utf-8") as config_file:
                 current = json.load(config_file)
         except Exception:
+            # The existing file is unreadable (hand-edited or crash-
+            # truncated); say so instead of silently discarding the
+            # user's whole configuration.
+            logger = logging.getLogger("syna")
+            if not logger.handlers:
+                logging.basicConfig()
+            logger.warning(
+                "config.json could not be parsed; the file is replaced"
+                " by the new settings only. A copy of the unreadable"
+                " file is kept at %s.bad.",
+                config_path,
+            )
+            try:
+                config_path.replace(config_path.with_name(config_path.name + ".bad"))
+            except OSError:
+                pass
             current = {}
     current.update(updates)
     temp_path = config_path.with_name(config_path.name + ".tmp")
@@ -381,12 +403,17 @@ def get_logger() -> logging.Logger:
     """Configure file-based logging for the application and return the logger."""
     config = load_config()
     log_file_name = config.get("log_file", "syna.log")
-    log_file_path = get_data_home() / log_file_name
+    log_file_path = _contained_data_home_path(log_file_name, "syna.log")
 
     logger = logging.getLogger("syna")
     logger.setLevel(logging.INFO)
     if not logger.handlers:
-        file_handler = logging.FileHandler(log_file_path, encoding="utf-8")
+        file_handler = logging.handlers.RotatingFileHandler(
+            log_file_path,
+            maxBytes=LOG_MAX_BYTES,
+            backupCount=LOG_BACKUP_COUNT,
+            encoding="utf-8",
+        )
         formatter = logging.Formatter(
             "%(asctime)s [%(levelname)s] %(name)s: %(message)s"
         )
@@ -412,6 +439,27 @@ def get_logger() -> logging.Logger:
     return logger
 
 
+def _contained_data_home_path(name: str, default: str) -> Path:
+    """Join a config-controlled file name to the data home, contained.
+
+    A `..`-prefix or absolute path in a setting like `log_file` would
+    otherwise point the log or the session dumps anywhere the process
+    can write; such values fall back to the default with a warning.
+    """
+    candidate = (get_data_home() / name).resolve()
+    data_home = get_data_home().resolve()
+    try:
+        candidate.relative_to(data_home)
+    except ValueError:
+        logging.getLogger("syna").warning(
+            "Configured file name %r escapes the data home; using %r instead.",
+            name,
+            default,
+        )
+        return data_home / default
+    return candidate
+
+
 def get_session_dump_path(session_id: str | None = None) -> Path:
     """Get the path to the session dump file, where the messages array will be saved.
 
@@ -427,7 +475,7 @@ def get_session_dump_path(session_id: str | None = None) -> Path:
         configured_path = Path(dump_file_name)
         suffix = configured_path.suffix or ".json"
         dump_file_name = f"{configured_path.stem}-{safe_id}{suffix}"
-    return get_data_home() / dump_file_name
+    return _contained_data_home_path(dump_file_name, "message-session-log.json")
 
 
 def load_command_timeout_s() -> int:

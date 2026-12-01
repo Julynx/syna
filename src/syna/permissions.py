@@ -92,7 +92,21 @@ def load_tool_permissions() -> dict[str, str]:
 
 
 def permission_for(tool_name: str) -> str:
-    """Return the configured policy for an action tool."""
-    if tool_name in WORKFLOW_TOOL_NAMES or tool_name not in ACTION_TOOL_NAMES:
+    """Return the configured policy for an action tool.
+
+    Tools outside the action list run ungated; an unknown non-workflow
+    tool most likely means a new capability missed its registration in
+    ACTION_TOOL_NAMES, so that case is logged instead of silently
+    bypassing the Ask/Deny system.
+    """
+    if tool_name in WORKFLOW_TOOL_NAMES:
+        return "allow"
+    if tool_name not in ACTION_TOOL_NAMES:
+        get_logger().warning(
+            "Tool '%s' is not in ACTION_TOOL_NAMES; it runs without a"
+            " permission policy. Add it there and to the bundled"
+            " tool_permissions defaults.",
+            tool_name,
+        )
         return "allow"
     return load_tool_permissions().get(tool_name, "ask")

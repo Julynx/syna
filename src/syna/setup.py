@@ -14,8 +14,11 @@ import os
 import shutil
 import subprocess
 import sys
+import threading
+import time
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import urlparse
 
 from dotenv import dotenv_values
 
@@ -331,18 +334,52 @@ def write_env_file(values: dict[str, str]) -> Path:
     from .config import get_env  # noqa: PLC0415
 
     get_env.cache_clear()
+    reset_setup_check_cache()
     return env_path
 
 
-LOCAL_ENDPOINT_MARKERS = ("localhost", "127.0.0.1", "[::1]")
+LOCAL_ENDPOINT_HOSTS = ("localhost", "127.0.0.1", "::1")
 
 
 def endpoint_needs_key(base_url: str) -> bool:
-    """Local endpoints (Ollama, LM Studio) work without a key."""
+    """Local endpoints (Ollama, LM Studio) work without a key.
+
+    The endpoint's host is parsed, not substring-matched: a hosted URL
+    that merely contains the letters "localhost" is not local.
+    """
     if not base_url:
         return True
-    lowered = base_url.lower()
-    return not any(marker in lowered for marker in LOCAL_ENDPOINT_MARKERS)
+    try:
+        host = (urlparse(base_url).hostname or "").lower()
+    except ValueError:
+        return True
+    if not host:
+        return True
+    return not (
+        host in LOCAL_ENDPOINT_HOSTS
+        or host == "local"
+        or host.endswith(".localhost")
+        or host.endswith(".local")
+    )
+
+
+def mask_api_key(key: str) -> str:
+    """Mask a stored API key for display, keeping head and tail only.
+
+    The ellipsis is part of the protocol: a submitted value containing
+    it is treated as "keep the stored key", so the secret never
+    round-trips through the browser (no valid API key contains one).
+    """
+    if not key:
+        return ""
+    if len(key) <= 10:
+        return "…"
+    return f"{key[:6]}…{key[-4:]}"
+
+
+def submitted_key_is_mask(value: str) -> bool:
+    """Whether a submitted API key is the masked placeholder, not a key."""
+    return "…" in value
 
 
 def config_status() -> dict:
@@ -363,7 +400,7 @@ def config_status() -> dict:
     return {
         "has_key": bool(api_key),
         "has_model": bool(model),
-        "api_key": api_key,
+        "api_key": mask_api_key(api_key),
         "base_url": base_url,
         "model": model,
         "stt_model": stt_model,
@@ -375,14 +412,44 @@ def config_status() -> dict:
     }
 
 
+SETUP_CHECK_TTL_S = 3.0
+_setup_check_lock = threading.Lock()
+_setup_check_state = {"checked_at": 0.0, "incomplete": True}
+
+
+def reset_setup_check_cache() -> None:
+    """Invalidate the cached setup-incomplete check.
+
+    Called whenever the settings the check reads change (.env writes),
+    so finishing the wizard flips the server in-process immediately.
+    """
+    with _setup_check_lock:
+        _setup_check_state["checked_at"] = 0.0
+
+
 def setup_incomplete() -> bool:
     """Whether the wizard should run instead of the chat UI.
 
     Setup is complete when a provider key (unless a local endpoint), a
-    model, and a container engine are all present. Checked live on every
-    request so finishing the wizard flips the server in-process, without
-    a restart.
+    model, and a container engine are all present. The check runs
+    engine probes (`--version` subprocesses), so it is cached briefly;
+    a wizard completion invalidates the cache through its own
+    .env write, and an expired entry re-checks within the TTL.
     """
+    now = time.monotonic()
+    with _setup_check_lock:
+        cached_at = _setup_check_state["checked_at"]
+        cached_incomplete = _setup_check_state["incomplete"]
+    if now - cached_at <= SETUP_CHECK_TTL_S:
+        return cached_incomplete
+    incomplete = _compute_setup_incomplete()
+    with _setup_check_lock:
+        _setup_check_state.update(checked_at=now, incomplete=incomplete)
+    return incomplete
+
+
+def _compute_setup_incomplete() -> bool:
+    """Run the live setup check: env reads plus the engine probe."""
     status = config_status()
     if not status["has_model"]:
         return True

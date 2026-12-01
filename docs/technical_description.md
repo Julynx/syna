@@ -163,9 +163,13 @@ reports `reboot_required`. On Windows the engine installers verify the
 outcome with a fresh detection (`_windows_engine_install`) instead of
 trusting winget's exit code, which is non-zero for the localized
 "already installed, no update" case. `write_env_file` merges keys into the data
-home `.env` and clears the env cache; `endpoint_needs_key` exempts
-local endpoints; `setup_incomplete()` (checked live on every request,
-so finishing the wizard flips the server in-process) requires a key
+home `.env`, clears the env cache, and invalidates the setup-check
+cache; `endpoint_needs_key` parses the endpoint's host (a hosted URL
+that merely contains "localhost" is not local) and exempts local hosts;
+`setup_incomplete()` is cached briefly (`SETUP_CHECK_TTL_S`, invalidated
+by every `.env` write) because it would otherwise spawn engine-probe
+subprocesses on every page request; it
+requires a key
 unless local, an engine, and treats a missing MODEL as satisfied since
 the runtime falls back to `config.DEFAULT_MODEL`; in unleashed mode both
 it and `sanity_check()` bypass the engine entirely (`setup_incomplete()`
@@ -174,7 +178,12 @@ as not needed without touching it). `sanity_check()` normally runs
 the engine probe, brings the engine endpoint up through
 `state.ensure_engine_ready()` (reporting a failure as data instead of
 letting the user into the chat), and a one-token chat completion against
-the configured endpoint. `PROVIDERS` holds the preset base URLs, key-page links, and
+the configured endpoint. `config_status()` returns the stored API key
+only in masked form (`mask_api_key`, head plus tail around an
+ellipsis): the ellipsis is the protocol, and a submitted value
+containing one (`submitted_key_is_mask`) means "keep the stored key",
+so the secret never round-trips through the browser. `PROVIDERS` holds
+the preset base URLs, key-page links, and
 default models (OpenRouter, OpenAI, Google Gemini, OpenCode Go, Ollama), sourced
 from the canonical constants in `config.py`.
 
@@ -295,7 +304,15 @@ Configuration and logging: `load_config()` (reads `assets/config.json` and
 merges the bundled defaults under the user's file recursively; user
 values win, and keys an older install's file lacks appear with their
 default values, so new required keys added in an upgrade no longer crash
-direct-indexing callers), `get_logger()` (file logger),
+direct-indexing callers), `get_logger()` (file logger backed by a
+`RotatingFileHandler`: `LOG_MAX_BYTES` per file, a couple of backups —
+the log captures tool outputs and would otherwise grow without bound),
+`_contained_data_home_path()` (a config-controlled file name such as
+`log_file` or `session_dump_file` that resolves outside the data home
+falls back to its default with a warning), `save_config()` (atomic
+temp-plus-rename; an unreadable existing config is kept as
+`config.json.bad` and the replacement is logged instead of silently
+discarded),
 `get_project_root()`, `normalize_base_url()`
 and `is_openrouter_base_url()` (endpoint classification),
 `sticky_routing_fields()` (per-endpoint-family cache-routing request
@@ -335,7 +352,9 @@ Defines the action-tool permission list, validates the saved per-tool map,
 and supplies the default policy. Policies are shared across normal and
 unleashed modes: `allow` runs the call, `ask` requests one-time approval, and
 `deny` blocks it. New action tools must be added to `ACTION_TOOL_NAMES` and
-the bundled `tool_permissions` defaults; workflow tools are not gated.
+the bundled `tool_permissions` defaults; workflow tools are not gated, and
+an unlisted non-workflow tool (a forgotten registration) runs ungated
+with a warning in the log.
 
 ## 4. Architecture
 
@@ -420,7 +439,11 @@ Global Docker client plus per-thread container registry and per-call context.
   bind a container to the calling thread (each web session worker thread binds
   its own).
 - `get_container()` returns the thread's container, falling back to a lazily
-  created shared one for host-side use (CLI commands); in unleashed mode it
+  created shared one for host-side use (CLI commands); the shared pod's
+  creation runs under `_init_lock` (reentrant, because
+  `create_container` re-enters through the client init and the self-heal)
+  so two cold-starting callers cannot leak a duplicate pod; in unleashed
+  mode it
   raises, because no container exists. The module also carries the
   `runtime_key` thread-local (`set_runtime_key` / `get_runtime_key`)
   propagated by `parse.py`'s tool-worker dispatch so host registries are
@@ -432,7 +455,10 @@ Global Docker client plus per-thread container registry and per-call context.
   without restricting what the model may do there. Right after start,
   `pod_init.run_pod_init_steps()` runs the pod's initialization scripts
   and blocks until they finish (one asset script per entry in the step
-  registry; each step logs its duration and fails open): the DoH step
+  registry; each step logs its duration and fails open): the scripts
+  travel base64-encoded and their env values are `shlex.quote`d, so a
+  config-controlled value cannot break out into the surrounding
+  `bash -c`; the DoH step
   installs `dnscrypt-proxy`, points the pod resolver at Quad9's
   unfiltered endpoint over HTTPS (`pod_doh_uri`, `pod_doh_bootstrap`,
   `pod_doh_bootstrap_alt`, pinned inside dnscrypt stamps), and enables
@@ -667,7 +693,10 @@ pointer to the verbatim archive file. Both passes are idempotent.
 
 ### `src/syna/protocol/compaction.py`
 
-History-compaction support: loads the compaction prompt, renders history as a
+History-compaction support: loads the compaction prompt (in unleashed
+mode its pod wording is rewritten host-side, with the catch-all
+`pod -> host` replacement applied on word boundaries so words like
+"podman" survive), renders history as a
 labeled transcript (`[pinned user request]`, `[user]`, `[tool_results]`,
 `[harness_notice]`, `[assistant]`, `[previous summary]`), and builds the
 summarization request. The first real user message is kept verbatim in history
@@ -802,6 +831,8 @@ tool_timeout_s)`: validates arguments against declared signatures; emits
   `started` / `finished` / `error` / `skipped` events with `tool_call_id`,
   `raw` JSON, and parsed `arguments` for front-end call details; `failed=True` is
   passed on finished events for failed runs so the UI can style them.
+  The signature metadata (`_tool_signatures`) is an `ast` parse of
+  `tools.py` cached for the process lifetime, not re-parsed per call.
 
 ### `src/syna/protocol/inspect_module.py`
 
@@ -1957,11 +1988,26 @@ converted to PNG; each request gets a fresh copy (LRU-capped at 32) with
 `Cache-Control: no-store`, so regenerated images are never served stale,
 and a `download` query parameter serves the image as an attachment for the
 UI's per-image download button.
-A janitor coroutine reaps idle, disconnected sessions. In unleashed mode
+
+Request-safety boundaries: `POST /api/upload` writes only inside the
+host workspace in unleashed mode (a `dest` resolving outside it is
+refused with 400) and refuses uploads past `MAX_UPLOAD_BYTES`; a cold
+container wait and the setup installer/sanity routes run their blocking
+work through `asyncio.to_thread` so the event loop keeps serving other
+sessions; `save_settings` accepts only whitelisted config keys
+(`SETTINGS_CONFIG_KEYS` — keys like `server_host` or `log_file` are
+security-relevant and refused) and treats a masked API key as "keep the
+stored key"; `GET /api/settings` and the setup page return the key in
+masked form only; `_pump_events` logs when a connection's pump stops.
+A janitor coroutine reaps idle, disconnected sessions (its pass is
+guarded: a raising teardown is logged and skipped, since a dead janitor
+would leak every later session). In unleashed mode
 the worker skips container startup and teardown, uploads land in the host
 workspace, host files are copied into the session download cache, and each
-session's background registry is keyed by its runtime identity. `index()` serves
-`chat.html` and injects `window.SYNA_CONFIG` (UI limits, voice availability,
+session's background registry is keyed by its runtime identity.
+`index()` serves
+`chat.html` (read once per process and cached) and injects
+`window.SYNA_CONFIG` (UI limits, voice availability,
 the configured initial voice-mode state, and the per-process `auth_token`;
 `</` is escaped so no value can close the script tag early). Speech
 endpoints: `POST /api/speech/transcribe` (multipart clip to text) and

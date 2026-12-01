@@ -1,5 +1,7 @@
 """Transcript rendering and request assembly for history compaction."""
 
+import re
+
 from .channel import (
     content_text,
     harness_notice,
@@ -29,7 +31,10 @@ def load_compaction_prompt() -> str:
     )
     for old, new in replacements:
         prompt = prompt.replace(old, new)
-    return prompt.replace("pod", "host").replace("Pod", "Host")
+    # Word-boundary catch-all: a blanket substring replace mangles real
+    # words ("podman" -> "hostman", "episodes" -> "ehosts").
+    prompt = re.sub(r"\bpod\b", "host", prompt)
+    return re.sub(r"\bPod\b", "Host", prompt)
 
 
 def format_compaction_message(summary: str) -> str:

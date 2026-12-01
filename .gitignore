@@ -14,7 +14,7 @@ wheels/
 /config.json
 /shared/
 /.syna/
-syna.log
+syna.log*
 message-session-log*
 TODO.md
 investigate/

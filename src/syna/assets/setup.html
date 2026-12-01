@@ -1231,17 +1231,21 @@ const STEPS = [
 
       const preset = PROVIDERS[state.provider];
       const needsKey = preset ? preset.needs_key : true;
+      // The masked placeholder ("sk-or-…abcd") round-trips when the
+      // stored key is kept; it is not itself a key and skips the
+      // prefix check. The server keeps the stored key when it arrives.
+      const keepingKey = apiKey.includes("\u2026");
 
       if (state.provider === "custom" && !baseUrl) {
         setFieldError(urlInput, "Endpoint URL is required");
         return false;
       }
-      if (needsKey && !apiKey) {
+      if (needsKey && !apiKey && !INITIAL.has_key) {
         setFieldError(apiKeyInput, "API key is required");
         return false;
       }
       const keyPrefix = preset ? preset.key_prefix || "" : "";
-      if (apiKey && keyPrefix && !apiKey.startsWith(keyPrefix)) {
+      if (apiKey && !keepingKey && keyPrefix && !apiKey.startsWith(keyPrefix)) {
         setFieldError(
           apiKeyInput,
           "That does not look like a " +

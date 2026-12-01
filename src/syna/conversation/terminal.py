@@ -445,6 +445,12 @@ class TerminalChat:
                 break
             try:
                 self._route_line(line.strip())
+            except SystemExit:
+                # A command requested process exit (e.g. /exit through
+                # the command registry); the graceful teardown still
+                # runs before the exception leaves run().
+                self._shutdown()
+                raise
             except Exception:
                 get_logger().exception("Command failed")
                 self.say("  ! (That command failed; the error was logged.)")
