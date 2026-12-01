@@ -69,7 +69,6 @@
    ```
 
    Then, open your browser and go to the following url: `http://127.0.0.1:8000`
-   To run without container isolation, use `syna --unleashed` instead.
 
    > **Stopping the server.** Press `Ctrl+C` in the terminal (or `Ctrl+Break` on
    > Windows). If nothing happens, you probably have text selected in the
@@ -128,11 +127,15 @@
    syna-cli
    ```
 
-   To run commands directly on the host without container isolation, use
-   `syna-cli --unleashed`.
+---
 
-   The WebUI Settings modal includes **Permissions** controls for action tools.
-   Each tool defaults to **Ask**; choose **Allow** or **Deny** when appropriate.
+### Syna: Unleashed and permissions
+
+Running `syna` with the `--unleashed` flag disables container isolation, allowing Syna and her tools to access your computer.
+
+Unleashed mode is not the default; running without the flag is the recommended option for most use cases.
+
+To use Syna safely, configure your desired Permissions in the settings dialogue. The options are: "Ask", "Deny", and "Allow" (auto approve, less safe).
 
 ## FAQ
 
@@ -167,7 +170,7 @@ Any modern model with native tool calling from a supported provider: OpenRouter 
 <details>
 <summary><b>Can Syna damage my machine?</b></summary>
 
-By default, Syna runs commands in an isolated container and can only see files you share. `--unleashed` opts out of that isolation and gives tools the access of the current host user. The WebUI Permissions section can require approval for each action tool, allow it, or deny it.
+Syna runs her commands in an isolated container. She has no direct access to your computer and can only see the files you decide to share with her. The few tools that run on your machine are hardened so they cannot access your files or execute code.
 
 </details>
 
