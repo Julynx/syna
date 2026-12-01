@@ -7,7 +7,15 @@ import traceback
 from collections.abc import Callable
 from pathlib import Path
 
-from .config import get_logger, load_config, cache_control_fields, sticky_routing_fields
+from .config import (
+    get_env,
+    get_logger,
+    load_config,
+    cache_control_fields,
+    sticky_routing_fields,
+    opencode_session_headers,
+    is_opencode_go_base_url,
+)
 from .protocol.images import redact_image_data
 
 EMPTY_RESPONSE_MAX_ATTEMPTS = 3
@@ -94,10 +102,64 @@ def _usage_cost(usage) -> float | None:
     OpenRouter reports `usage.cost` per response; other endpoints leave
     it unset. The Speakeasy client models absent fields with an UNSET
     sentinel rather than None, so anything that is not a real number
-    becomes None.
+    becomes None. OpenCode Go reports 0 for usage within its allowance;
+    the meters live on the usage endpoint instead.
     """
     cost = getattr(usage, "cost", None)
     return cost if isinstance(cost, (int, float)) else None
+
+
+def _looks_like_http_error(exc) -> bool:
+    """Whether an exception carries an HTTP error response's shape.
+
+    The Speakeasy client raises typed errors with `status_code`,
+    `message`, and the raw `body`; duck-typing keeps the classifier
+    testable and open to compatible exception shapes.
+    """
+    status = getattr(exc, "status_code", None)
+    return isinstance(status, int) and not isinstance(status, bool)
+
+
+def friendly_go_error(exc) -> str | None:
+    """Map a Go endpoint's HTTP error to a short actionable message.
+
+    Returns None for anything that does not look like an HTTP error,
+    does not match a known Go failure, or when the configured endpoint
+    is not Go: unknown errors keep their raw message and non-Go
+    endpoints keep their behavior unchanged. The raw detail stays on
+    the original exception for the log.
+    """
+    if not _looks_like_http_error(exc):
+        return None
+    if not is_opencode_go_base_url(get_env().get("BASE_URL")):
+        return None
+    status = getattr(exc, "status_code")
+    detail = str(getattr(exc, "body", "") or getattr(exc, "message", "") or "")
+    lowered = detail.lower()
+    if status == 401:
+        return (
+            "The endpoint rejected the API key. Check OPENROUTER_API_KEY"
+            f" in the .env file. ({detail or 'invalid credential'})"
+        )
+    if status == 403:
+        if "entitlementerror" in lowered or "subscription" in lowered:
+            return (
+                "OpenCode Go subscription required. Subscribe in the"
+                " OpenCode console (https://opencode.ai/console) or"
+                " switch to another endpoint."
+            )
+        if "free" in lowered and "model" in lowered:
+            return (
+                "Free models are only callable from inside OpenCode."
+                " Use a paid model or a Go subscription."
+            )
+        return f"The endpoint refused the request (HTTP 403): {detail}"
+    if status == 429:
+        return (
+            "The Go allowance is reached. Wait for the reset or turn on"
+            " Extra Usage in the OpenCode console."
+        )
+    return None
 
 
 def _log_response_meta(logger, response, attempt: int) -> None:
@@ -149,7 +211,9 @@ def ask_question(
             routing for the conversation so provider-side prompt caches stay
             warm across requests. The concrete request fields are chosen per
             endpoint family by `sticky_routing_fields` (session_id on
-            OpenRouter, prompt_cache_key on OpenAI, nothing elsewhere).
+            OpenRouter, prompt_cache_key on OpenAI, nothing elsewhere); on
+            OpenCode Go the same id rides in the required
+            `x-opencode-session` header instead (`opencode_session_headers`).
         tools: Optional list of tool schema dictionaries.
         tool_choice: Optional tool choice setting ('auto', 'none', or specific tool).
         usage_callback: Optional callable receiving (prompt_tokens,
@@ -181,8 +245,9 @@ def ask_question(
                 request["reasoning"] = {"effort": effort}
             request.update(sticky_routing_fields(session_id))
             request.update(cache_control_fields(model))
+            headers = opencode_session_headers(session_id)
             _write_dump(dump_path, request)
-            response = client.chat.send(**request)
+            response = client.chat.send(**request, http_headers=headers or None)
             _log_response_meta(logger, response, attempt)
             if usage_callback is not None:
                 usage = getattr(response, "usage", None)
@@ -279,6 +344,11 @@ def ask_question(
     except ReplyRejected:
         raise
     except Exception as exc:
+        friendly = friendly_go_error(exc)
+        if friendly is not None:
+            logger.exception("Go model request failed")
+            print(f"\n  ! ({friendly})")
+            raise RuntimeError(friendly) from exc
         logger.exception("Failed to get model response")
         print(f"\n  ! (Error communicating with model: {exc})")
         traceback.print_exc()

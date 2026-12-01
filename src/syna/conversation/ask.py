@@ -5,6 +5,7 @@ The conversation itself is driven by the terminal front-end in
 prompt_toolkit input) to it.
 """
 
+import secrets
 import sys
 
 from prompt_toolkit import PromptSession
@@ -139,6 +140,10 @@ def _create_conversation() -> TerminalSession:
         on_event=lambda event: _print_event(event),
         persist_outputs=True,
         context_budget_tokens=resolve_context_budget(model),
+        # The web server passes its client id; the CLI mints its own
+        # conversation id, which OpenCode Go's required session header
+        # rides on.
+        session_id=f"syna-cli-{secrets.token_hex(8)}",
     )
     terminal = TerminalSession(
         session,

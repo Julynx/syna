@@ -11,6 +11,7 @@ and its returned report are the only trace, exactly like any other tool.
 
 import json
 import threading
+import uuid
 
 from ..ask_utils import ask_question
 from ..config import (
@@ -130,6 +131,9 @@ def run_verification(summary: str):
                 delay=0,
                 response_format=None,
                 effort=effort,
+                # Each review is its own conversation: OpenCode Go's
+                # required session header needs a stable id for it.
+                session_id=f"syna-reviewer-{uuid.uuid4().hex[:12]}",
             )
     except Exception as exc:
         logger.exception("Work verification request failed")

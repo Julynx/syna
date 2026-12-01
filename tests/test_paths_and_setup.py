@@ -425,7 +425,7 @@ def test_sanity_check_requires_a_reachable_engine(monkeypatch):
     )
 
     class _FakeChat:
-        def send(self, model, messages, max_tokens):
+        def send(self, model, messages, max_tokens, http_headers=None):
             pass
 
     class _FakeClient:
@@ -441,7 +441,7 @@ def test_sanity_check_requires_a_reachable_engine(monkeypatch):
     from syna.conversation import session as session_module
 
     class _FakeChat:
-        def send(self, model, messages, max_tokens):
+        def send(self, model, messages, max_tokens, http_headers=None):
             pass
 
     class _FakeClient:
@@ -464,7 +464,7 @@ def test_sanity_check_requires_a_reachable_engine(monkeypatch):
     assert results["endpoint"]["ok"]
 
     class _RejectedChat:
-        def send(self, model, messages, max_tokens):
+        def send(self, model, messages, max_tokens, http_headers=None):
             raise RuntimeError("Missing Authentication header")
 
     class _RejectedClient:

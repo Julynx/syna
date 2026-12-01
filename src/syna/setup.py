@@ -22,6 +22,7 @@ from dotenv import dotenv_values
 from .config import (
     DEFAULT_IMAGE_MODEL,
     DEFAULT_MODEL,
+    DEFAULT_OPENCODE_GO_BASE_URL,
     DEFAULT_OPENROUTER_BASE_URL,
     DEFAULT_STT_MODEL,
     DEFAULT_TTS_MODEL,
@@ -78,6 +79,15 @@ PROVIDERS = {
         "model": "gemini-2.5-flash",
         "needs_key": True,
         "key_prefix": "AIza",
+    },
+    "opencode-go": {
+        "name": "OpenCode Go",
+        "label": "OpenCode Go (subscription \u00b7 open models)",
+        "base_url": DEFAULT_OPENCODE_GO_BASE_URL,
+        "keys_url": "https://opencode.ai/console",
+        "model": "glm-5.3-flash",
+        "needs_key": True,
+        "key_prefix": "oc_sk_",
     },
     "ollama": {
         "name": "Ollama (local)",
@@ -393,11 +403,17 @@ def _friendly_endpoint_error(detail: str) -> str:
     caller keeps the raw provider response for the diagnostics box.
     """
     lowered = detail.lower()
+    if "entitlementerror" in lowered or "go subscription" in lowered:
+        return (
+            "your OpenCode Go subscription; subscribe in the OpenCode"
+            " console and try again."
+        )
     rejected_markers = (
         "missing authentication header",
         "no auth credentials",
         "invalid api key",
         "api key not valid",
+        "invalid credential",
         "invalid_request_error",
     )
     if any(marker in lowered for marker in rejected_markers) or " 401" in lowered:
@@ -440,7 +456,7 @@ def sanity_check() -> dict:
         }
         results["endpoint"]["detail"] = "Skipped: the engine is not reachable."
         return results
-    from .config import get_env  # noqa: PLC0415
+    from .config import get_env, opencode_session_headers  # noqa: PLC0415
     from .conversation.session import create_model_client, load_base_url  # noqa: PLC0415
 
     get_env.cache_clear()
@@ -451,6 +467,9 @@ def sanity_check() -> dict:
                 model=model,
                 messages=[{"role": "user", "content": "ping"}],
                 max_tokens=8,
+                # Go chat traffic carries its required session header
+                # even for this one-shot ping.
+                http_headers=opencode_session_headers("syna-setup-check") or None,
             )
         results["endpoint"] = {
             "ok": True,
@@ -467,8 +486,8 @@ def sanity_check() -> dict:
 
 def _sanity_check_endpoint() -> dict:
     """Check only the model endpoint when container isolation is disabled."""
-    from .config import get_env
-    from .conversation.session import create_model_client, load_base_url
+    from .config import get_env, opencode_session_headers  # noqa: PLC0415
+    from .conversation.session import create_model_client, load_base_url  # noqa: PLC0415
 
     get_env.cache_clear()
     try:
@@ -478,6 +497,7 @@ def _sanity_check_endpoint() -> dict:
                 model=model,
                 messages=[{"role": "user", "content": "ping"}],
                 max_tokens=8,
+                http_headers=opencode_session_headers("syna-setup-check") or None,
             )
     except Exception as exc:
         raw = f"{exc}"

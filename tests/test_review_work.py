@@ -135,7 +135,9 @@ def test_review_work_returns_verifier_report(monkeypatch):
     assert calls["model"] == "reviewer/x"
     assert calls["effort"] == "low"
     assert calls["tools"] is None, "the reviewer must not receive tool schemas"
-    assert calls["session_id"] is None, "the reviewer session is isolated"
+    assert isinstance(calls["session_id"], str) and calls["session_id"].startswith(
+        "syna-reviewer-"
+    ), "the reviewer conversation carries its own Go session id"
     system_message, user_message = calls["messages"]
     assert system_message["role"] == "system"
     assert system_message["content"] == VERIFIER_PROMPT_TEXT

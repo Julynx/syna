@@ -73,6 +73,7 @@ DEFAULT_IMAGE_MODEL = "google/gemini-3.1-flash-image"
 
 DEFAULT_OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
 DEFAULT_OPENAI_BASE_URL = "https://api.openai.com/v1"
+DEFAULT_OPENCODE_GO_BASE_URL = "https://opencode.ai/inference/go/openai/v1"
 
 
 def normalize_base_url(base_url: str | None) -> str:
@@ -92,6 +93,39 @@ def is_openrouter_base_url(base_url: str | None) -> bool:
     so OpenRouter-only request fields are gated on this check.
     """
     return normalize_base_url(base_url) == DEFAULT_OPENROUTER_BASE_URL
+
+
+def is_opencode_go_base_url(base_url: str | None) -> bool:
+    """Whether a BASE_URL value points at OpenCode Go itself.
+
+    Go (the OpenCode Console's model subscription) speaks the OpenAI
+    wire format but asks its clients for two things no other endpoint
+    family needs: a stable `x-opencode-session` header on every chat
+    request (its routing and abuse-monitoring key) and a user agent
+    that names the client instead of the HTTP library. Body-level
+    routing fields (`session_id`, `prompt_cache_key`) are deliberately
+    not sent: an unknown top-level field risks the same 400 strict
+    endpoints produce. See `opencode_session_headers` and
+    `sticky_routing_fields`.
+    """
+    return normalize_base_url(base_url) == DEFAULT_OPENCODE_GO_BASE_URL
+
+
+def opencode_session_headers(session_id: str | None) -> dict:
+    """Return the HTTP header OpenCode Go requires on chat requests.
+
+    Go asks every client to send a stable session id in
+    `x-opencode-session` for each conversation, so it can route the
+    conversation's requests consistently and keep its prompt cache
+    warm. Syna's own conversation session id rides unchanged. Every
+    other endpoint family gets no header: their routing keys are
+    body-level fields chosen by `sticky_routing_fields`.
+    """
+    if not session_id:
+        return {}
+    if not is_opencode_go_base_url(get_env().get("BASE_URL")):
+        return {}
+    return {"x-opencode-session": session_id}
 
 
 def sticky_routing_fields(session_id: str | None) -> dict:
@@ -678,6 +712,7 @@ def load_subagent_tail_chars() -> int:
 __all__ = [
     "asset_path",
     "get_data_home",
+    "is_opencode_go_base_url",
     "load_browser_launch_timeout_s",
     "load_check_tail_chars",
     "load_checkpoints_enabled",
@@ -693,6 +728,7 @@ __all__ = [
     "load_tool_call_timeout_s",
     "load_wait_for_timeout",
     "load_web_search_timeout_s",
+    "opencode_session_headers",
     "read_asset_text",
     "scale_seconds",
     "set_timeout_scale",

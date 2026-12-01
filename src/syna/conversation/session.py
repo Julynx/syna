@@ -4,9 +4,14 @@ import json
 import re
 import secrets
 import threading
+import time
 from datetime import date
+from functools import lru_cache
+from typing import Optional
 
+import httpx
 from openrouter import OpenRouter
+from openrouter.components.chatresult import ChatResult
 from openrouter.utils import BackoffStrategy, RetryConfig
 
 from ..ask_utils import ReplyRejected, ask_question
@@ -22,6 +27,7 @@ from ..config import (
     get_logger,
     get_session_dump_path,
     is_openrouter_base_url,
+    is_opencode_go_base_url,
     load_command_timeout_s,
     load_config,
     load_elide_keep_chars,
@@ -384,17 +390,115 @@ def is_openrouter() -> bool:
     return is_openrouter_base_url(load_base_url())
 
 
+def is_opencode_go() -> bool:
+    """Whether the configured endpoint is OpenCode Go itself.
+
+    Go chat requests must carry the `x-opencode-session` header
+    (`opencode_session_headers`, applied by `ask_question`), and Go is
+    the other endpoint family whose model list feeds the context-window
+    and image-support fetch.
+    """
+    return is_opencode_go_base_url(load_base_url())
+
+
+@lru_cache(maxsize=1)
+def _syna_user_agent() -> str:
+    """`syna/<version>`, the client identifier Go asks agents to send.
+
+    Go rejects generic SDK or HTTP-library user agents; naming Syna on
+    every endpoint is the honest behavior everywhere else too. The
+    version comes from the installed package metadata; an unreadable
+    metadata degrades to an unnamed version rather than crashing the
+    client constructor.
+    """
+    try:
+        from importlib.metadata import version  # noqa: PLC0415
+
+        return f"syna/{version('syna-agent')}"
+    except Exception:
+        return "syna/unknown"
+
+
 _context_lengths_cache: dict[str, int] | None = None
 _image_support_cache: dict[str, bool] | None = None
 _context_fetch_lock = threading.Lock()
 _context_fetch_started = False
 
 
-def _load_model_facts() -> tuple[dict[str, int], dict[str, bool]]:
-    """Fetch every OpenRouter model's context window and image support.
+def _go_service_root() -> str:
+    """The Go service root behind the configured OpenAI-compatible URL.
 
-    Returns (context lengths, image-input support) keyed by model id.
-    Length entries with a missing, non-integer, or non-positive
+    The chat base URL ends with the protocol path (`/openai/v1`); the
+    service's own endpoints (the models list, the usage meters) hang
+    one level up at `.../go/v1/...`.
+    """
+    base = load_base_url()
+    if base.endswith("/openai/v1"):
+        return base[: -len("/openai/v1")]
+    return base
+
+
+def _load_go_model_facts(api_key: str) -> tuple[dict[str, int], dict[str, bool]]:
+    """Fetch every Go model's context window and image support.
+
+    Go's catalog is models.dev's v2 shape, not OpenRouter's: the
+    context window sits at `limit.context` and image input at
+    `modalities.input` (image/* entries), and the typed SDK drops both,
+    so this reads the raw JSON over plain httpx. The list is public;
+    the key is sent anyway so workspace-private availability is
+    respected. Any failure returns two empty dicts: the caller caches
+    them, so a struggling endpoint is asked once per process.
+    """
+    try:
+        response = httpx.get(
+            f"{_go_service_root()}/v1/models",
+            headers={
+                "Authorization": f"Bearer {api_key}",
+                "User-Agent": _syna_user_agent(),
+            },
+            timeout=10.0,
+        )
+        if response.status_code != 200:
+            get_logger().warning(
+                "Go models endpoint answered HTTP %s;"
+                " keeping the fallback context budget",
+                response.status_code,
+            )
+            return {}, {}
+        models = response.json().get("data") or []
+    except Exception:
+        get_logger().warning(
+            "Could not fetch the Go model context lengths;"
+            " keeping the fallback context budget",
+            exc_info=True,
+        )
+        return {}, {}
+    lengths = {}
+    image_support = {}
+    for model in models:
+        if not isinstance(model, dict):
+            continue
+        model_id = model.get("id")
+        if not model_id:
+            continue
+        limit = model.get("limit")
+        context = limit.get("context") if isinstance(limit, dict) else None
+        if isinstance(context, int) and not isinstance(context, bool) and context > 0:
+            lengths[model_id] = context
+        modalities = model.get("modalities")
+        inputs = modalities.get("input") if isinstance(modalities, dict) else None
+        image_support[model_id] = isinstance(inputs, list) and any(
+            isinstance(entry, str) and entry.startswith("image/") for entry in inputs
+        )
+    return lengths, image_support
+
+
+def _load_model_facts() -> tuple[dict[str, int], dict[str, bool]]:
+    """Fetch every configured model's context window and image support.
+
+    OpenRouter's SDK list and Go's raw catalog both feed the same two
+    dicts. Returns (context lengths, image-input support) keyed by model
+    id. Length entries with a missing, non-integer, or non-positive
     context_length are dropped - a bogus value would misplace the
     compaction trigger. Models without an input-modalities list are
     recorded as not accepting images. Any failure returns two empty
@@ -404,6 +508,8 @@ def _load_model_facts() -> tuple[dict[str, int], dict[str, bool]]:
     api_key = get_env().get("OPENROUTER_API_KEY")
     if not api_key:
         return {}, {}
+    if is_opencode_go_base_url(load_base_url()):
+        return _load_go_model_facts(api_key)
     try:
         client = OpenRouter(
             api_key=api_key, server_url=load_base_url(), timeout_ms=10000
@@ -448,11 +554,13 @@ def ensure_context_fetch():
 
     Non-blocking: the calling thread returns immediately, the result
     lands in the module cache when it arrives, and sessions pick it up
-    on their next turn. Only OpenRouter endpoints use the list, so
-    other endpoints never start the thread.
+    on their next turn. OpenRouter and Go endpoints use the list (Go's
+    also feeds the image-support lookup), so other endpoints never
+    start the thread.
     """
     global _context_fetch_started
-    if not is_openrouter_base_url(load_base_url()):
+    endpoint = load_base_url()
+    if not (is_openrouter_base_url(endpoint) or is_opencode_go_base_url(endpoint)):
         return
     with _context_fetch_lock:
         if _context_fetch_started:
@@ -505,14 +613,112 @@ def resolved_context_window_for(model: str | None) -> int | None:
     return context_length or None
 
 
+# OpenCode Go's usage meters. One synchronous GET at most per TTL: the
+# reading lands on the usage event, whose cadence is one per model
+# request, so a per-minute refresh amortizes to an occasional
+# millisecond-class call on the turn path. A failure keeps the last
+# reading until the TTL expires (fail-open, like the models fetch).
+GO_ALLOWANCE_TIMEOUT_S = 2.5
+GO_ALLOWANCE_TTL_S = 60.0
+
+_go_allowance_cache: dict | None = None
+_go_allowance_fetched_at = 0.0
+_go_allowance_lock = threading.Lock()
+
+
+def _binding_go_meter(meters: dict) -> dict | None:
+    """Reduce Go's three meters to the one closest to its limit.
+
+    The 5-hour, weekly, and monthly meters share one allowance, so the
+    highest percent is the binding one: it is what blocks requests and
+    what the UI should show. Meters with no numeric percent are
+    skipped; nothing numeric yields None.
+    """
+    binding = None
+    for name, meter in meters.items():
+        if not isinstance(meter, dict):
+            continue
+        percent = meter.get("percent")
+        if not isinstance(percent, (int, float)) or isinstance(percent, bool):
+            continue
+        if binding is None or percent > binding["percent"]:
+            binding = {
+                "meter": name,
+                "percent": int(percent),
+                "resets_at": meter.get("resetsAt"),
+            }
+    return binding
+
+
+def _fetch_go_allowance(api_key: str) -> dict | None:
+    """GET Go's usage endpoint and reduce it to the binding meter.
+
+    The endpoint answers 401 for an invalid key and 403 (with an
+    EntitlementError body) for a key no Go subscription covers; both,
+    and any malformed payload, reduce to None so the usage event simply
+    omits the allowance.
+    """
+    try:
+        response = httpx.get(
+            f"{_go_service_root()}/v1/usage",
+            headers={
+                "Authorization": f"Bearer {api_key}",
+                "User-Agent": _syna_user_agent(),
+            },
+            timeout=GO_ALLOWANCE_TIMEOUT_S,
+        )
+        if response.status_code != 200:
+            get_logger().warning(
+                "Go usage endpoint answered HTTP %s; omitting the allowance",
+                response.status_code,
+            )
+            return None
+        meters = response.json().get("usage")
+    except Exception:
+        get_logger().warning(
+            "Could not fetch the Go allowance meters; omitting the allowance",
+            exc_info=True,
+        )
+        return None
+    if not isinstance(meters, dict):
+        return None
+    return _binding_go_meter(meters)
+
+
+def load_go_allowance() -> dict | None:
+    """Return the binding Go allowance meter, cached for one TTL.
+
+    None off Go, without a key, or while no reading has succeeded yet.
+    Every attempt — success or failure — waits out the TTL, so a
+    struggling endpoint is asked at most once per TTL instead of once
+    per request.
+    """
+    global _go_allowance_cache, _go_allowance_fetched_at
+    if not is_opencode_go():
+        return None
+    now = time.monotonic()
+    with _go_allowance_lock:
+        if now - _go_allowance_fetched_at < GO_ALLOWANCE_TTL_S:
+            return _go_allowance_cache
+    api_key = get_env().get("OPENROUTER_API_KEY")
+    if not api_key:
+        return None
+    binding = _fetch_go_allowance(api_key)
+    with _go_allowance_lock:
+        _go_allowance_fetched_at = now
+        if binding is not None:
+            _go_allowance_cache = binding
+        return _go_allowance_cache
+
+
 def model_accepts_images(model: str | None) -> bool | None:
     """Whether the model is known to accept image input, else None.
 
     None while the models fetch is pending, after it failed, on
-    non-OpenRouter endpoints, or for models missing from the list:
-    callers proceed optimistically in every unknown case. False is the
-    only value that blocks an image attachment. The id lookup mirrors
-    resolved_budget_for's tilde handling.
+    endpoints with no models list, or for models missing from the
+    list: callers proceed optimistically in every unknown case. False
+    is the only value that blocks an image attachment. The id lookup
+    mirrors resolved_budget_for's tilde handling.
     """
     support = _image_support_cache
     if support is None or not model:
@@ -553,11 +759,12 @@ def resolve_context_budget(model: str | None) -> int:
     """Return the budget a new session starts with, and kick the async fetch.
 
     The start value is `context_budget_tokens` from the config, or the
-    250000 default when unset. On OpenRouter this is only the pre-fetch
-    budget: the background models-list fetch overrides it with half the
-    model's real context window once it lands, regardless of the config
-    value. Non-OpenRouter endpoints and failed fetches keep the start
-    value permanently. Never blocks: the fetch runs on a daemon thread.
+    250000 default when unset. On OpenRouter and Go this is only the
+    pre-fetch budget: the background models-list fetch overrides it
+    with half the model's real context window once it lands, regardless
+    of the config value. Other endpoints and failed fetches keep the
+    start value permanently. Never blocks: the fetch runs on a daemon
+    thread.
     """
     ensure_context_fetch()
     fallback = load_config().get("context_budget_tokens")
@@ -566,13 +773,37 @@ def resolve_context_budget(model: str | None) -> int:
     return DEFAULT_CONTEXT_BUDGET_TOKENS
 
 
+def _relax_chat_fingerprint():
+    """Accept chat responses that omit `system_fingerprint`.
+
+    The typed SDK marks the field required, but OpenCode Go (like some
+    other OpenAI-compatible endpoints) leaves it out of every response,
+    which failed each request at unmarshalling after it had already
+    succeeded on the wire. Syna never reads the fingerprint, so the
+    field becomes optional; a present value still parses unchanged.
+    """
+    from pydantic_core import PydanticUndefined  # noqa: PLC0415
+
+    field = ChatResult.model_fields.get("system_fingerprint")
+    if field is None or field.default is not PydanticUndefined:
+        return
+    field.annotation = Optional[str]
+    field.default = None
+    ChatResult.model_rebuild(force=True)
+
+
+_relax_chat_fingerprint()
+
+
 def create_model_client():
     """Instantiate an OpenRouter client configured with timeout and retry limits.
 
     The client speaks the OpenAI wire format, so any OpenAI-compatible
     endpoint works: BASE_URL selects it, OPENROUTER_API_KEY carries the
     key (the variable name predates multi-endpoint support; every
-    provider's key goes there).
+    provider's key goes there). The user agent names Syna, not the SDK:
+    OpenCode Go refuses generic SDK user agents, and an honest agent
+    name is the right behavior on every endpoint.
     """
     config = load_config()
     retry_settings = config["retry"]
@@ -590,12 +821,14 @@ def create_model_client():
     if not api_key:
         raise ValueError("OPENROUTER_API_KEY not found in .env file.")
 
-    return OpenRouter(
+    client = OpenRouter(
         api_key=api_key,
         server_url=load_base_url(),
         timeout_ms=config["timeout_ms"],
         retry_config=retry_config,
     )
+    client.sdk_configuration.user_agent = _syna_user_agent()
+    return client
 
 
 def _preview_text(output) -> str:
@@ -1118,14 +1351,18 @@ class AgentSession:
         """
         self._update_estimate_correction(prompt_tokens)
         self._record_usage(prompt_tokens, cached_tokens, cost)
-        self._emit(
-            {
-                "type": "usage",
-                "context_tokens": prompt_tokens,
-                "context_window": resolved_context_window_for(self.model),
-                "cost": self._usage_totals["cost"],
-            }
-        )
+        event = {
+            "type": "usage",
+            "context_tokens": prompt_tokens,
+            "context_window": resolved_context_window_for(self.model),
+            "cost": self._usage_totals["cost"],
+        }
+        allowance = load_go_allowance() if is_opencode_go() else None
+        if allowance is not None:
+            # Go bills allowance, not balance: within the limits cost is
+            # always 0, so the chip renders the binding meter instead.
+            event["allowance"] = allowance
+        self._emit(event)
 
     def _update_estimate_correction(self, prompt_tokens: int | None):
         """Re-derive the estimator correction from the request that returned.

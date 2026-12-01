@@ -29,7 +29,9 @@ file under `docs/`.
 ## 1. Overview
 
 Syna is a terminal and web AI agent that answers user requests by driving an
-LLM (through OpenRouter) in a native tool-calling loop. Tool schemas are
+LLM through an OpenAI-compatible endpoint (OpenRouter by default; OpenCode
+Go, OpenAI, Gemini's compatibility layer, a local Ollama, or any custom
+`BASE_URL`) in a native tool-calling loop. Tool schemas are
 generated dynamically from `tools.py` function signatures and docstrings.
 When the model invokes tools, the agent executes the requested calls
 sequentially; the first failing call stops the batch and remaining calls are
@@ -101,7 +103,8 @@ workflows keep working unchanged.
 
 - `openrouter`: model client with configurable timeout/retry.
 - `python-dotenv`: loads `OPENROUTER_API_KEY` and model settings from `.env`.
-- `httpx`: OpenRouter audio endpoints (speech transcription and synthesis).
+- `httpx`: OpenRouter audio endpoints (speech transcription and synthesis)
+  and the OpenCode Go models list and usage meters.
 - `bollard` (>= 0.3.0): Docker/Podman container client used for the sandbox.
   Engine bring-up is bollard's domain: endpoint discovery, the Windows
   stale-socket self-heal, and the structured `EndpointDiscoveryError` all
@@ -172,7 +175,7 @@ the engine probe, brings the engine endpoint up through
 `state.ensure_engine_ready()` (reporting a failure as data instead of
 letting the user into the chat), and a one-token chat completion against
 the configured endpoint. `PROVIDERS` holds the preset base URLs, key-page links, and
-default models (OpenRouter, OpenAI, Google Gemini, Ollama), sourced
+default models (OpenRouter, OpenAI, Google Gemini, OpenCode Go, Ollama), sourced
 from the canonical constants in `config.py`.
 
 ## 3. Configuration
@@ -184,7 +187,7 @@ from the canonical constants in `config.py`.
 | `OPENROUTER_API_KEY`    | API key for the configured endpoint (any OpenAI-compatible provider's key goes here; the variable name predates multi-endpoint support).                                                                                                                                                                                                                             |
 | `MODEL`                 | Main agent model (default `~z-ai/glm-flash-latest` when unset).                                                                                                                                                                                                                                                                                                      |
 | `THINKING_EFFORT`       | Reasoning effort for the main agent requests. Unset, the default `medium` applies on OpenRouter; on other endpoints unset omits the field entirely (the OpenRouter-style `reasoning` object is forwarded verbatim to custom `BASE_URL`s and strict OpenAI-compatible endpoints reject it as an unknown parameter). An explicit value is always sent to any endpoint. |
-| `BASE_URL`              | OpenAI-like endpoint URL (default `https://openrouter.ai/api/v1`; also OpenAI, Gemini's compatibility layer, a local Ollama, or any compatible endpoint). Image generation and the speech tools are OpenRouter-only and report themselves as not configured elsewhere.                                                                                               |
+| `BASE_URL`              | OpenAI-like endpoint URL (default `https://openrouter.ai/api/v1`; also OpenAI, Gemini's compatibility layer, OpenCode Go (`https://opencode.ai/inference/go/openai/v1`), a local Ollama, or any compatible endpoint). Image generation and the speech tools are OpenRouter-only and report themselves as not configured elsewhere. On Go, chat requests additionally carry the `x-opencode-session` header and a `syna/<version>` user agent. |
 | `STT_MODEL`             | Voice transcription model (default `google/chirp-3` when unset; gated by the `voice_enabled` toggle).                                                                                                                                                                                                                                                                |
 | `TTS_MODEL`             | Speech synthesis model (default `google/gemini-3.8-flash-lite-tts` when unset; gated by the `voice_enabled` toggle).                                                                                                                                                                                                                                                 |
 | `TTS_VOICE`             | Synthesis voice (default `Kore`).                                                                                                                                                                                                                                                                                                                                    |
@@ -223,7 +226,7 @@ from the canonical constants in `config.py`.
 | `subagent_check_tail_chars`         | How many transcript characters a subagent check previews (default 1200). Whole JSON-escaped messages are denser than plain output, so the transcript gets its own smaller budget; the check text always points at the full transcript path.                                   |
 | `max_steps_per_turn`                | Model requests allowed per turn (default 100). Before the cap, the model receives a wrap-up warning; past it, the turn ends with one final request reserved for a `respond` status report.                                                                                    |
 | `step_warning_remaining`            | Remaining-steps count that triggers the wrap-up warning (default 20).                                                                                                                                                                                                         |
-| `context_budget_tokens`             | The token budget a new session starts with (default 250000 when unset). On OpenRouter it is only the pre-fetch value: a background fetch of the models list overrides it with half the model's real context window once it lands, regardless of this setting. Non-OpenRouter endpoints and failed fetches keep this value. When exceeded, old tool outputs are elided first and summarization runs only if the budget is still exceeded. |
+| `context_budget_tokens`             | The token budget a new session starts with (default 250000 when unset). On OpenRouter and Go it is only the pre-fetch value: a background fetch of the models list overrides it with half the model's real context window once it lands, regardless of this setting. Endpoints without a models list and failed fetches keep this value. When exceeded, old tool outputs are elided first and summarization runs only if the budget is still exceeded. |
 | `elide_keep_recent_messages`        | History messages kept untouched by output elision (default 12).                                                                                                                                                                                                               |
 | `elide_keep_recent_tokens`          | Token cap on the recent elision window (default 40000): the window shrinks until its contents fit, so a fresh ten-thousand-token output cannot make the immune window grow without limit. Zero disables the cap; the newest message always stays.                              |
 | `elide_interval_messages`           | History size at which lossless output elision runs on its own, instead of waiting for the token budget (default 30). Keeps prompts small through long runs; elided outputs remain readable in the pod at their `saved_to` paths.                                              |
@@ -297,7 +300,10 @@ direct-indexing callers), `get_logger()` (file logger),
 and `is_openrouter_base_url()` (endpoint classification),
 `sticky_routing_fields()` (per-endpoint-family cache-routing request
 fields: `session_id` for OpenRouter, `prompt_cache_key` for OpenAI,
-nothing for strict custom endpoints), and loaders for the
+nothing for strict custom endpoints), the OpenCode Go endpoint family
+`is_opencode_go_base_url()` and `opencode_session_headers()` (the
+`x-opencode-session` header Go requires on every chat request, keyed by
+the conversation's session id), and loaders for the
 protocol limits the prompt and tools consume: `load_output_limit_chars()`
 (head-and-tail cut), `load_command_timeout_s()` and
 `load_tool_call_timeout_s()` (both subject to the Allegro scale), and the
@@ -552,8 +558,13 @@ in four parts:
    client id), which activates provider sticky routing from the first
    request: every request of a conversation lands on the provider
    holding the warm cache. OpenAI endpoints carry `prompt_cache_key`,
-   the documented equivalent. Other custom `BASE_URL`s carry neither
-   field: strict OpenAI-compatible servers reject unknown top-level
+   the documented equivalent. OpenCode Go routes through HTTP instead:
+   every chat request carries the `x-opencode-session` header
+   (`config.opencode_session_headers`) with the same session id, which
+   Go requires for its routing and abuse monitoring; its request body
+   stays free of routing fields. Other custom `BASE_URL`s carry neither
+   body fields nor the header: strict OpenAI-compatible servers reject
+   unknown top-level
    fields with a 400 (the same failure mode the ungated `reasoning`
    object had), and they still benefit from automatic prefix caching.
 2. **Explicit opt-in for providers that need it**
@@ -828,6 +839,15 @@ the loop, `ask_utils.py` sends the model requests, and
 
 `AgentSession`: the shared conversation loop for CLI and web.
 
+- Module import relaxes the typed SDK's `system_fingerprint` requirement
+  (`_relax_chat_fingerprint`): OpenCode Go omits the field from every
+  chat response, which failed each request at unmarshalling after it
+  had already succeeded on the wire; Syna never reads it, so the field
+  becomes optional and a present value still parses unchanged.
+- `create_model_client()` instantiates the OpenRouter SDK client with
+  the configured timeout/retry and names it in the user agent
+  (`syna/<version>`): OpenCode Go refuses generic SDK user agents, and
+  an honest agent name is right on every endpoint.
 - Builds the system prompt from `assets/prompt.md`: fills `{{CURRENT_DATE}}`,
   `{{COMMAND_TIMEOUT}}` and `{{OUTPUT_LIMIT}}`. Tool documentation is not
   injected into the prompt; the request's tool schemas are the single copy.
@@ -903,13 +923,16 @@ the loop, `ask_utils.py` sends the model requests, and
   exceed `context_budget_tokens`, old tool outputs (those with `saved_to`)
   outside the recent window are elided to pointers; lossless, since the
   model can re-read them in the pod. The budget a session starts with
-  comes from `context_budget_tokens` (or 250000); on OpenRouter a
-  background fetch of the models list (one daemon thread per process,
+  comes from `context_budget_tokens` (or 250000); on OpenRouter and Go
+  a background fetch of the models list (one daemon thread per process,
   started at session creation) overrides it with half the model's real
   context window once it lands, regardless of the config value;
-  non-OpenRouter endpoints and failed fetches keep the start value. The
-  same fetch captures each model's `architecture.input_modalities`,
-  which `model_accepts_images` reads for `inspect_image`'s pre-flight
+  other endpoints and failed fetches keep the start value. The same
+  fetch captures each model's image-input support —
+  `architecture.input_modalities` on OpenRouter, `modalities.input`
+  (image/* entries) in Go's models.dev-shaped list, read from raw JSON
+  because the typed SDK drops Go's extra fields — which
+  `model_accepts_images` reads for `inspect_image`'s pre-flight
   check (only a proven text-only model blocks an attachment).
   Archived large user messages are
   elided the same way (head excerpt plus pointer to the verbatim file),
@@ -966,14 +989,18 @@ the loop, `ask_utils.py` sends the model requests, and
 - **Session cache accounting**: every response's (prompt, cached, cost)
   triple accumulates through `ask_question`'s `usage_callback` (cost is
   `None` when the endpoint does not report one — OpenRouter reports
-  `usage.cost` per response, other endpoints leave it unset); on `close()`
+  `usage.cost` per response, Go reports 0 for usage within its
+  allowance, other endpoints leave it unset); on `close()`
   the session logs one aggregate line (requests, prompt tokens, cached
   tokens, hit ratio, cost) as the health check for prompt-cache behavior.
   Main turn-loop requests additionally emit a `usage` event carrying the
   last request's `context_tokens` (the conversation's context size), the
-  model's resolved `context_window` (OpenRouter's models list; `None`
-  while it is unknown), and
-  the session's cumulative cost; the compaction summarizer's and
+  model's resolved `context_window` (the models list on OpenRouter and
+  Go; `None` while it is unknown),
+  the session's cumulative cost, and — on Go only — the binding
+  allowance meter (`{meter, percent, resets_at}` from a cached read of
+  Go's usage endpoint, `load_go_allowance`, since within the allowance
+  the reported cost is always 0); the compaction summarizer's and
   subagents' requests accumulate silently, so the front-end chip never
   flashes a non-conversational number.
 - **Lone-think acceptance**: a reply containing only `think` calls is
@@ -1080,7 +1107,12 @@ When a `session_id` is given, the request-body routing fields
 are chosen per endpoint family by `sticky_routing_fields` (session_id on
 OpenRouter, prompt_cache_key on OpenAI, nothing on other custom
 endpoints), so provider-side prompt caches stay warm where the endpoint
-supports it and strict endpoints never see unknown top-level fields. The full strategy is
+supports it and strict endpoints never see unknown top-level fields;
+on OpenCode Go the same id rides in the required `x-opencode-session`
+header instead (`opencode_session_headers`), and a Go-specific
+translator (`friendly_go_error`) turns known Go failures (rejected key,
+missing subscription, exhausted allowance) into short actionable
+messages while unknown errors keep their raw text. The full strategy is
 described in [Prompt caching and prefix stability](#prompt-caching-and-prefix-stability). An
 optional `usage_callback` receives the (prompt_tokens, cached_tokens)
 pair of every response, including retried attempts, for session-level
@@ -1113,7 +1145,9 @@ deduplicated status line), marks failed and skipped rows, and prints a
 finished background record prints its outcome line. Input runs through
 `prompt_toolkit` (with `patch_stdout`, so worker events never clobber the
 prompt line) into a `TerminalChat`; the prompt session is created lazily so
-importing the module stays side-effect-free.
+importing the module stays side-effect-free. Each conversation mints its
+own `syna-cli-...` session id (the web server passes its client id), which
+OpenCode Go's required session header rides on.
 
 ### `src/syna/conversation/terminal.py`
 
@@ -1294,7 +1328,7 @@ the payload and `session.py` appends it as a user message after the
 tool group. Before touching the pod, `model_accepts_images` (session.py)
 blocks the call with an `{'error': ...}` dict when the fetched models
 list proves the model is text-only; unknown support (fetch pending,
-failed, or non-OpenRouter) proceeds optimistically.
+failed, or on an endpoint with no models list) proceeds optimistically.
 
 ### `src/syna/capabilities/image_generation.py`
 
@@ -1320,8 +1354,10 @@ message holding the pending `review_work` call itself) inside a
 followed by the summary the agent intends to report. The reviewer model
 is `VERIFIER_MODEL` (falling back to `MODEL`) at `VERIFIER_MODEL_EFFORT`
 (default `high`); the reviewer's text is the tool result and nothing
-else: no session id, no diagnostic dump, no UI/history artifacts beyond
-the tool call and its result. The conversation snapshot arrives through
+else: no diagnostic dump, no UI/history artifacts beyond
+the tool call and its result. Each review is its own conversation and
+carries a generated `syna-reviewer-...` session id, which OpenCode Go's
+required session header needs. The conversation snapshot arrives through
 a thread-local provider (`set_conversation_log_provider` /
 `current_conversation_log_provider`), propagated into tool worker
 threads by `parse.py` like the container binding; failures follow the
@@ -2218,10 +2254,16 @@ drops are ignored.
   absolutely centered between the brand and the action buttons): it
   shows the running session's context use as a share of the model's
   window — "7k / 1M", the last request's prompt tokens over the real
-  context window OpenRouter's models list reports, or just "7k" while
-  the fetch is pending, after a failure, or off OpenRouter — plus the
-  session's cumulative cost ("7k / 1M · $0.0003"; two decimals at
-  $0.01 and above, four below). The chip is fed by
+  context window the models list reports (OpenRouter and Go), or just
+  "7k" while the fetch is pending, after a failure, or on an endpoint
+  without one — plus the session's cumulative cost ("7k / 1M · $0.0003";
+  two decimals at $0.01 and above, four below). On OpenCode Go the
+  binding allowance meter ("Go 63%", hover-titled with the meter name
+  and its reset time) takes the cost segment's place, because within
+  the allowance every request bills 0 to the balance; with Extra Usage
+  the balance is billed again, so a non-zero cost keeps its dollar
+  segment beside the meter.
+  The chip is fed by
   `usage` events (one per main turn-loop request) that keep exactly
   one replace-in-place entry in the server's replayed event log: a
   reloaded or reopened page restores the chip with the session's

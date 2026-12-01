@@ -5193,9 +5193,11 @@ function addEventRow(text, isError) {
 
 /* The centered top-bar chip shows the running session's context use
    (the last request's prompt tokens) against the model's context
-   window when OpenRouter's models list knows it ("7k / 1M"), plus the
-   session's cumulative cost. The usage event is non-persistent, so the
-   numbers clear on new chat or when the browser goes away instead of
+   window when the models list knows it ("7k / 1M"), plus the
+   session's cumulative cost — or, on OpenCode Go, the binding
+   allowance meter, since within the allowance the reported cost is
+   always zero. The usage event is non-persistent, so the numbers
+   clear on new chat or when the browser goes away instead of
    replaying on reconnect. */
 function formatTokens(value) {
   if (value >= 1000000) {
@@ -5237,11 +5239,32 @@ function updateUsageChip(event) {
         : formatTokens(contextTokens),
     );
   }
+  /* On Go the event carries the binding allowance meter: within the
+     allowance every request is billed 0 to the balance, so the meter
+     replaces the dollar segment, and a hover title names the meter and
+     its reset. With Extra Usage the balance is billed again, so a
+     non-zero cost keeps its dollar segment beside the meter. */
+  const allowance = event.allowance;
   const cost = event.cost;
-  if (typeof cost === "number" && cost >= 0) {
+  let allowanceSegment = null;
+  if (allowance && typeof allowance.percent === "number") {
+    allowanceSegment = document.createElement("span");
+    allowanceSegment.textContent = "Go " + Math.round(allowance.percent) + "%";
+    if (allowance.meter && allowance.resets_at) {
+      const reset = new Date(allowance.resets_at);
+      allowanceSegment.title =
+        "OpenCode Go " +
+        allowance.meter +
+        " allowance, resets " +
+        (isNaN(reset.getTime()) ? allowance.resets_at : reset.toLocaleString());
+    }
+    if (typeof cost === "number" && cost > 0) {
+      parts.push(cost >= 0.01 ? "$" + cost.toFixed(2) : "$" + cost.toFixed(4));
+    }
+  } else if (typeof cost === "number" && cost >= 0) {
     parts.push(cost >= 0.01 ? "$" + cost.toFixed(2) : "$" + cost.toFixed(4));
   }
-  if (!parts.length) return;
+  if (!parts.length && !allowanceSegment) return;
   /* Context and cost read as two halves of one pill: a hairline divider
      between them instead of a centered dot. Text assignments keep the
      numbers as plain text; the divider is the one styled element. */
@@ -5256,6 +5279,14 @@ function updateUsageChip(event) {
     segment.textContent = part;
     usageChip.appendChild(segment);
   });
+  if (allowanceSegment) {
+    if (parts.length) {
+      const divider = document.createElement("span");
+      divider.className = "usage-sep";
+      usageChip.appendChild(divider);
+    }
+    usageChip.appendChild(allowanceSegment);
+  }
   usageChip.hidden = false;
 }
 

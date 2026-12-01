@@ -13,6 +13,7 @@ wheels/
 # as their own data home)
 /config.json
 /shared/
+/.syna/
 syna.log
 message-session-log*
 TODO.md
