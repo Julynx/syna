@@ -55,6 +55,7 @@ from ..config import (
     load_wait_for_timeout,
 )
 from .editor import edit_file as e_edit_file
+from .editor import is_create_only
 from .editor import read_file as e_read_file
 from .image_generation import (
     ImageGenerationError,
@@ -167,16 +168,28 @@ def _command_timeout_notice(exit_code: int, timeout_s: int) -> str:
     )
 
 
+# Assembled from chr(60) so this source file never carries the raw marker sequence:
+# some parsers treat that sequence in plain text as a tool call, which is exactly what this guard exists to catch.
+_PHANTOM_TOOL_CALL = re.compile(chr(60) + "tool_call" + chr(62) + r"([\w.]+)")
+
+
 def think(thought: str):
     """
     Record reasoning in the conversation.
 
-    Your private reasoning may not carry over between turns, but `think` entries stay visible for the rest of the task. Use it for things you will need later: a plan for multi-step work, a conclusion from a surprising or failed result, or a check of your claims against the evidence before your final answer.
+    Your private reasoning may not carry over between turns, but `think` entries stay visible for the rest of the task. Use it for things you will need later: a plan for multi-step work, a conclusion from a surprising or failed result, or a check of your claims against the evidence before your final answer. Never write tool calls inside the thought; emit them as real tool calls.
 
     Call `think` alongside other tool calls when planning multi-step work. This is not a message to the user.
 
     - `thought` (string, required): The note to record.
     """
+    phantom = _PHANTOM_TOOL_CALL.search(thought)
+    if phantom:
+        return (
+            f"(noted) The thought text embedded a tool call ({phantom.group(1)});"
+            " embedded tool calls are never executed. Emit it as a real tool"
+            " call instead."
+        )
     return "(noted)"
 
 
@@ -186,7 +199,7 @@ def execute_command(command: str, arguments: list[str] | None = None):
     - `command` (string, required): a full bash command line. Pipes, redirection, `&&`, and quoting work.
     - `arguments` (list of strings, optional): if present, `command` must be a bare executable name, and these are its arguments, passed without shell processing. Useful when quoting gets awkward.
 
-    To create a file, use a quoted heredoc so the shell expands nothing: `cat > /workspace/report/build.py <<'EOF'` … `EOF`.
+    Create new files with edit_file's create operation. In the pod, a quoted heredoc also works: `cat > /workspace/report/build.py <<'EOF'` . `EOF`.
     Limitations: The call blocks until the command completes or times out. Long-running commands get killed; prefer the `process` tool for those cases.
 
     Example: execute_command(command="cd /workspace/app && python3 -m pytest -q 2>&1 | tail -n 30")
@@ -477,6 +490,7 @@ def edit_file(file_path: str, operations: list[dict]):
     Edit a text file by line number or by exact string match. Prefer this to `sed` and to rewriting the whole file.
     - `file_path` (string, required): absolute path.
     - `operations` (list, required): one or more of:
+      - `{"create": {"lines": ["...", "..."]}}`: creates the file; the only operation allowed on a path that does not exist yet. The file is written with one line per entry and a trailing newline.
       - `{"insert_above": {"line_num": 3, "insert_lines": ["...", "..."]}}`
       - `{"replace": {"line_num_or_range": [45, 47], "replace_with_lines": ["...", "..."]}}`
       - `{"delete": {"line_num_or_range": [45, 47]}}`
@@ -488,7 +502,7 @@ def edit_file(file_path: str, operations: list[dict]):
     """
     if is_unleashed():
         host_path = resolve_workspace_path(file_path)
-        if not host_path.is_file():
+        if not host_path.exists() and not is_create_only(operations):
             set_last_exit_code(1)
             return f"No such file or directory: {host_path}"
         diff = e_edit_file(host_path, operations)
@@ -500,11 +514,15 @@ def edit_file(file_path: str, operations: list[dict]):
     with tempfile.TemporaryDirectory(prefix="syna-") as temp_dir:
         temp_path = Path(temp_dir)
         container = None if is_unleashed() else get_container()
-        error = _copy_from_pod(container, file_path, temp_path)
-        if error:
-            return error
-        temp_file_path = Path(temp_path, basename(file_path))
-        diff = e_edit_file(temp_file_path, operations)
+        if is_create_only(operations):
+            temp_file_path = Path(temp_path, basename(file_path))
+            diff = e_edit_file(temp_file_path, operations)
+        else:
+            error = _copy_from_pod(container, file_path, temp_path)
+            if error:
+                return error
+            temp_file_path = Path(temp_path, basename(file_path))
+            diff = e_edit_file(temp_file_path, operations)
         pod_copy_to(container, str(temp_file_path), dirname(file_path) or "/")
     message = f"File edited successfully ({len(operations)} operations applied)."
     if diff:

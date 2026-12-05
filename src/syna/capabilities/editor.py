@@ -3,9 +3,12 @@
 Files round-trip byte-exactly: reads decode with `surrogateescape`, so
 bytes that are not valid UTF-8 survive an unrelated edit untouched (the
 numbered display maps them to U+FFFD, matching the old behavior), and
-writes re-encode the same way. Content is split on `\n` only, matching
-`grep -n` and shell line tools, and a file's newline style and missing
-trailing newline are preserved on write instead of being normalized.
+writes re-encode the same way. Content is split on `\\n` only, matching
+`grep -n` and shell line tools. Each line's own newline style is
+remembered and restored on write: uniform files keep their style, and a
+file with mixed endings keeps every unchanged line's original ending
+while lines produced by an edit inherit the ending of the line they
+replace or follow.
 """
 
 from difflib import unified_diff
@@ -17,31 +20,37 @@ _ROUNDTRIP_ERRORS = "surrogateescape"
 DIFF_MAX_CHARS = 2000
 
 
-def _read_lines(file) -> tuple[list[str], bool, bool]:
-    """Read a file as editable lines; return (lines, uses_crlf, ends_on_newline).
+def _read_lines(file) -> tuple[list[str], list[str], bool]:
+    """Read a file as editable lines; return (lines, crlf_flags, ends_on_newline).
 
-    The split is on `\n` alone; each line's trailing `\r` is stripped and
-    remembered as the file's CRLF flag, so line numbers and content match
-    what `grep -n` reports. A final empty line is not produced for files
-    that end on a newline.
+    The split is on `\\n` alone; each line's trailing `\\r` is stripped and
+    recorded in `crlf_flags` ("" or "\\r", one entry per line), so line
+    numbers and content match what `grep -n` reports. A final empty line
+    is not produced for files that end on a newline.
     """
     raw = Path(file).read_bytes().decode(_READ_ENCODING, errors=_ROUNDTRIP_ERRORS)
     if raw == "":
-        return [], False, False
+        return [], [], False
     ends_on_newline = raw.endswith("\n")
     body = raw[:-1] if ends_on_newline else raw
-    uses_crlf = "\r\n" in raw
-    lines = [line[:-1] if line.endswith("\r") else line for line in body.split("\n")]
-    return lines, uses_crlf, ends_on_newline
+    lines = body.split("\n")
+    flags = ["\r" if line.endswith("\r") else "" for line in lines]
+    lines = [line[:-1] if flag else line for line, flag in zip(lines, flags)]
+    return lines, flags, ends_on_newline
 
 
-def _write_content(file, content: str, uses_crlf: bool, ends_on_newline: bool):
-    """Re-apply the file's newline style and write the bytes back."""
-    if ends_on_newline:
-        content += "\n"
-    if uses_crlf:
-        content = content.replace("\n", "\r\n")
-    Path(file).write_bytes(content.encode(_READ_ENCODING, errors=_ROUNDTRIP_ERRORS))
+def _write_content(file, lines: list[str], flags: list[str], ends_on_newline: bool):
+    """Write lines back, restoring each line's own newline style."""
+    pieces = []
+    last_index = len(lines) - 1
+    for index, line in enumerate(lines):
+        piece = line
+        if index != last_index or ends_on_newline:
+            piece += "\r\n" if flags[index] else "\n"
+        pieces.append(piece)
+    Path(file).write_bytes(
+        "".join(pieces).encode(_READ_ENCODING, errors=_ROUNDTRIP_ERRORS)
+    )
 
 
 def _display_safe(text: str) -> str:
@@ -71,9 +80,39 @@ def read_file(file: Path | str, start=1, limit=200):
     return with_line_numbers([_display_safe(line) for line in lines], start, limit)
 
 
+def is_create_only(operations) -> bool:
+    """Whether operations is exactly one `create` operation."""
+    return (
+        isinstance(operations, list)
+        and len(operations) == 1
+        and isinstance(operations[0], dict)
+        and set(operations[0].keys()) == {"create"}
+    )
+
+
+def _create_file(file_path, data) -> None:
+    """Create a new file from a `create` operation payload."""
+    lines = data.get("lines")
+    if not isinstance(lines, list) or not all(isinstance(line, str) for line in lines):
+        raise ValueError(
+            'create payload must be {"lines": ["...", ...]} with a list of strings;'
+            f" got {data!r}"
+        )
+    content = "\n".join(lines) + "\n" if lines else ""
+    try:
+        Path(file_path).write_bytes(
+            content.encode(_READ_ENCODING, errors=_ROUNDTRIP_ERRORS)
+        )
+    except FileNotFoundError as exc:
+        raise ValueError(
+            f"cannot create {file_path}: parent directory does not exist"
+        ) from exc
+
+
 def edit_file(file_path, operations: list[dict]):
     """
     operations is a list of dicts, each one of:
+        {"create": {"lines": ["...", "..."]}}   # only op allowed; file must not exist
         {"insert_above": {"line_num": 3, "insert_lines": ["..."]}}
         {"replace": {"line_num_or_range": [45, 47], "replace_with_lines": ["..."]}}
         {"delete": {"line_num_or_range": [45, 47]}}   # ranges are inclusive
@@ -83,27 +122,45 @@ def edit_file(file_path, operations: list[dict]):
     occurrence of old_string for new_string and fails unless old_string
     matches exactly once; it runs after the line operations and is the
     safer choice for small edits in files that may have changed.
+    `create` must be the only operation and requires a path that does not
+    exist yet; the file is written with one line per entry and a trailing
+    newline.
     Provided lines and strings are normalized to the file's newline
-    style. The file's newline style and trailing-newline presence are
-    preserved, and bytes that are not valid UTF-8 round-trip untouched.
+    style. Uniform files keep their newline style, and files with mixed
+    endings keep every unchanged line's original ending (lines produced
+    by an edit inherit the ending of the line they replace or follow).
+    Bytes that are not valid UTF-8 round-trip untouched.
     Raises ValueError, before touching the file, for malformed operations,
     unknown operation types, out-of-bounds line numbers, invalid ranges,
-    overlapping edit ranges, or a replace_string that matches zero or
-    several times.
+    overlapping edit ranges, a replace_string that matches zero or
+    several times, or a create operation on an existing file.
 
     Returns a unified diff of the applied change (bounded to a
     `DIFF_MAX_CHARS` head-and-tail view), empty when the file is
     unchanged.
     """
+    path = Path(file_path)
+    if is_create_only(operations):
+        if path.exists():
+            raise ValueError(
+                "create operation requires a path that does not exist;"
+                " the file already exists, use edit operations instead"
+            )
+        _create_file(path, operations[0]["create"])
+        return ""
+
     inserts: dict[int, list[str]] = {}
+    insert_flags: dict[int, list[str]] = {}
     removed: set[int] = set()
     replacements: dict[int, list[str]] = {}
+    replaced_flags: dict[int, list[str]] = {}
     string_replacements: list[tuple[str, str]] = []
 
-    lines, uses_crlf, ends_on_newline = _read_lines(file_path)
+    lines, flags, ends_on_newline = _read_lines(path)
     occupied: set[int] = set()
 
     required_keys = {
+        "create": ("lines",),
         "insert_above": ("line_num", "insert_lines"),
         "replace": ("line_num_or_range", "replace_with_lines"),
         "delete": ("line_num_or_range",),
@@ -146,8 +203,19 @@ def edit_file(file_path, operations: list[dict]):
             )
         return op_type, data
 
+    def _inherited_flag(position: int) -> str:
+        """The ending style new lines take when inserted above `position`."""
+        if position >= 2 and position - 2 < len(flags):
+            return flags[position - 2]
+        return flags[0] if flags else ""
+
     for operation in operations:
         op_type, data = _parse_operation(operation)
+        if op_type == "create":
+            raise ValueError(
+                "create must be the only operation and requires a path"
+                " that does not exist"
+            )
         if op_type == "insert_above":
             line_num = data["line_num"]
             if not isinstance(line_num, int) or not 1 <= line_num <= len(lines) + 1:
@@ -156,9 +224,10 @@ def edit_file(file_path, operations: list[dict]):
                     f" for a file with {len(lines)} lines"
                     f" (valid: 1..{len(lines) + 1})"
                 )
-            inserts.setdefault(line_num, []).extend(
-                line.replace("\r", "") for line in data["insert_lines"]
-            )
+            new_lines = [line.replace("\r", "") for line in data["insert_lines"]]
+            inserts.setdefault(line_num, []).extend(new_lines)
+            inherited = _inherited_flag(line_num)
+            insert_flags.setdefault(line_num, []).extend([inherited] * len(new_lines))
         elif op_type in ("replace", "delete"):
             start, end = _resolve_line_num_or_range(data)
             overlap = occupied.intersection(range(start, end + 1))
@@ -170,9 +239,11 @@ def edit_file(file_path, operations: list[dict]):
             occupied.update(range(start, end + 1))
             removed.update(range(start, end + 1))
             if op_type == "replace":
-                replacements.setdefault(start, []).extend(
+                new_lines = [
                     line.replace("\r", "") for line in data["replace_with_lines"]
-                )
+                ]
+                replacements.setdefault(start, []).extend(new_lines)
+                replaced_flags.setdefault(start, [flags[start - 1]] * len(new_lines))
         else:
             old_string, new_string = data["old_string"], data["new_string"]
             if not isinstance(old_string, str) or not old_string:
@@ -189,14 +260,20 @@ def edit_file(file_path, operations: list[dict]):
             )
 
     result: list[str] = []
+    result_flags: list[str] = []
 
     for idx, line in enumerate(lines, start=1):
         result.extend(inserts.get(idx, []))
+        result_flags.extend(insert_flags.get(idx, []))
         result.extend(replacements.get(idx, []))
+        result_flags.extend(replaced_flags.get(idx, []))
         if idx not in removed:
             result.append(line)
+            result_flags.append(flags[idx - 1])
 
     result.extend(inserts.get(len(lines) + 1, []))
+    result_flags.extend(insert_flags.get(len(lines) + 1, []))
+
     content = "\n".join(result)
 
     for old_string, new_string in string_replacements:
@@ -212,13 +289,41 @@ def edit_file(file_path, operations: list[dict]):
                 f"replace_string found {matches} matches; include more"
                 " surrounding text in old_string so exactly one matches."
             )
-        content = content.replace(old_string, new_string)
+        content, result_flags = _string_replace_with_flags(
+            content, result_flags, old_string, new_string
+        )
 
-    _write_content(file_path, content, uses_crlf, ends_on_newline)
+    _write_content(path, content.split("\n"), result_flags, ends_on_newline)
     return _applied_diff(
         [_display_safe(line) for line in lines],
         [_display_safe(line) for line in content.split("\n")] if content else [],
     )
+
+
+def _string_replace_with_flags(
+    content: str, flags: list[str], old_string: str, new_string: str
+) -> tuple[str, list[str]]:
+    """Apply one replace_string, keeping per-line ending flags aligned.
+
+    The replaced span covers old lines from the line where the match
+    starts to the line where it ends; every new line inside the span
+    inherits the span's first line's flag, and lines after the span keep
+    their own flags.
+    """
+    position = content.find(old_string)
+    start_line = content.count("\n", 0, position)
+    end_line = content.count("\n", 0, position + len(old_string))
+    new_content = (
+        content[:position] + new_string + content[position + len(old_string) :]
+    )
+    new_line_count = new_string.count("\n") + 1
+    span_flag = (
+        flags[start_line] if start_line < len(flags) else (flags[-1] if flags else "")
+    )
+    new_flags = (
+        flags[:start_line] + [span_flag] * new_line_count + flags[end_line + 1 :]
+    )
+    return new_content, new_flags
 
 
 def _applied_diff(before: list[str], after: list[str]) -> str:

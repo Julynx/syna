@@ -1238,7 +1238,15 @@ hardening live in `tools.py`. The browser stack has its own chapter
 ### `src/syna/capabilities/tools.py`
 
 The tools exposed to the model: `think` (no-op reasoning record; produces a
-`(noted)` tool result), `execute_command` (shell or argv style inside the container),
+`(noted)` tool result — or, when the thought text embeds a tool call in
+angle-bracket tag form (a real failure mode observed live: the model
+wrote its next call as text inside the think arguments and the embedded
+call never ran, which the agent misread as silent harness failures), a
+corrective result naming the embedded tool and stating that embedded
+tool calls are never executed and must be re-issued as real calls; the
+marker is matched through a regex assembled from `chr(60)` so this
+source file never carries the raw sequence itself),
+`execute_command` (shell or argv style inside the container),
 `read_file`, `edit_file` (both proxied into the pod through temp copies),
 `web_search`, `browser`, `inspect_image` (attaches a pod image to the
 conversation so the model sees it directly; see `vision.py`),
@@ -1327,16 +1335,27 @@ unrelated edit untouched (the numbered display maps them to U+FFFD;
 `errors="replace"` would have corrupted them permanently on write).
 Content splits on `\n` only, matching `grep -n` line numbering, where
 `splitlines()` also broke on form feeds and U+2028 and sent edits to
-the wrong line, and a file's newline style (CRLF stays CRLF) and
-missing trailing newline are preserved on write. Edit operations are
+the wrong line. Each line's own ending is remembered (a per-line `\r`
+flag), so a uniform file keeps its style on write and a file with
+mixed endings keeps every unchanged line's original ending while lines
+produced by an edit inherit the ending of the line they replace or
+follow (a `replace_string` span adopts its first line's ending).
+Edit operations are
 validated before the file is touched: non-dict or multi-key
 operations, non-object payloads, missing required keys, unknown operation
 types, out-of-bounds line numbers, invalid ranges, overlapping edit
-ranges, and a `replace_string` whose `old_string` matches zero or
-several times all raise clean `ValueError`s instead of leaking internal
+ranges, a `replace_string` whose `old_string` matches zero or
+several times, and a `create` on an existing path all raise clean
+`ValueError`s instead of leaking internal
 `TypeError`s. `replace_string` swaps the one exact occurrence of a text
 snippet (the safer anchor for small edits in files that may have
-changed) and runs after the batch's line operations. A successful edit
+changed) and runs after the batch's line operations. The `create`
+operation writes a new file from a list of lines (one line per entry,
+trailing newline added); it must be the only operation in the batch and
+requires a path that does not exist yet, in either execution mode —
+before it existed, the only way to make a new file was a shell
+redirect or heredoc, whose quoting is fragile on the host's native
+shell. A successful edit
 returns a unified diff of the applied change, bounded to a head-and-tail
 view at `DIFF_MAX_CHARS` (2000), empty when the file is unchanged, so the
 model can confirm an edit landed without spending a follow-up `read_file`

@@ -37,7 +37,7 @@ ACTION_TOOL_LABELS = {
 ACTION_TOOL_DESCRIPTIONS = {
     "execute_command": "Run shell commands with the workspace's files",
     "read_file": "Read files and directories",
-    "edit_file": "Create, edit, and delete files",
+    "edit_file": "Create and edit files",
     "web_search": "Search the web for information",
     "browser": "Open web pages, click, and type in them",
     "inspect_image": "Look at image files",
