@@ -8,6 +8,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
 from syna.capabilities.tools import TOOL_REGISTRY
+from syna.conversation import session as session_module
 from syna.conversation.session import AgentSession
 from syna.interaction import register_responder
 from syna.protocol.channel import is_channel_message, unwrap_channel
@@ -48,6 +49,8 @@ class FakeChat:
     def send(self, **request):
         self.requests.append(request)
         reply = self.replies.pop(0)
+        if isinstance(reply, Exception):
+            raise reply
         if isinstance(reply, FakeMessage):
             return FakeResponse(reply)
         return FakeResponse(FakeMessage(content=reply))
@@ -299,10 +302,14 @@ def test_session_channel_impersonation_rejected_and_defanged():
     print("PASS sentinel impersonation is rejected and defanged")
 
 
-def test_session_compaction_channel_detection():
+def test_session_compaction_channel_detection(monkeypatch):
     session = _make_session()
     session.compaction_enabled = True
-    session.max_history_messages = 4
+    session.context_budget_tokens = 1
+    # The token budget is the trigger, and it must stay the config
+    # value: the background models-list fetch could otherwise override
+    # it with half the model's real window mid-run.
+    monkeypatch.setattr(session_module, "resolved_budget_for", lambda model: None)
 
     messages = [
         {"role": "system", "content": "system prompt"},
@@ -356,10 +363,11 @@ def test_session_compaction_channel_detection():
     print("PASS history compaction uses the sentinel channel and is detected properly")
 
 
-def test_compaction_pins_first_non_channel_user_message():
+def test_compaction_pins_first_non_channel_user_message(monkeypatch):
     session = _make_session()
     session.compaction_enabled = True
-    session.max_history_messages = 4
+    session.context_budget_tokens = 1
+    monkeypatch.setattr(session_module, "resolved_budget_for", lambda model: None)
 
     upload_notice = "\ue000SYNA:HARNESS_NOTICE\ue001\n<harness_notice>file uploaded</harness_notice>"
     session.messages = [
@@ -512,10 +520,11 @@ def test_internal_batch_error_still_drops_excess_calls(monkeypatch):
     assert len(tool_messages) == 3, "only the kept calls get answered"
 
 
-def test_compaction_excludes_pending_failures():
+def test_compaction_excludes_pending_failures(monkeypatch):
     session = _make_session()
     session.compaction_enabled = True
-    session.max_history_messages = 4
+    session.context_budget_tokens = 1
+    monkeypatch.setattr(session_module, "resolved_budget_for", lambda model: None)
 
     failed_assistant = {
         "role": "assistant",
@@ -560,6 +569,59 @@ def test_compaction_excludes_pending_failures():
         "corrective" in str(m.get("content", "")) for m in session.messages
     ), "the surviving notice is still purgeable after compaction"
     print("PASS compaction leaves pending failures out of the summary input")
+
+
+def test_context_length_error_compacts_and_retries_once(monkeypatch):
+    """A context-length rejection compacts once and retries the request.
+
+    Backstop for a configured budget larger than the model's real
+    window: the regular trigger never fires there, so the provider's
+    rejection itself must drive one compaction pass.
+    """
+    session = _make_session()
+    summarized = []
+    monkeypatch.setattr(
+        session,
+        "_summarize_history",
+        lambda history, logger: summarized.append(1) or True,
+    )
+    session.client = FakeChat(
+        [
+            Exception(
+                "This model's maximum context length is 8192 tokens."
+                " However, you requested 9000 tokens."
+            ),
+            REPLY_FINAL,
+        ]
+    )
+    session.run_turn("probe")
+    assert len(summarized) == 1, "the rejection must drive one compaction pass"
+    assert len(session.client.requests) == 2, "the request must be retried once"
+    assert session.messages[-1]["content"] == "task done"
+    print("PASS a context-length rejection compacts and retries once")
+
+
+def test_context_length_error_never_retries_twice(monkeypatch):
+    session = _make_session()
+    summarized = []
+    monkeypatch.setattr(
+        session,
+        "_summarize_history",
+        lambda history, logger: summarized.append(1) or True,
+    )
+    events = []
+    session.on_event = events.append
+    session.client = FakeChat(
+        [
+            Exception("maximum context length exceeded"),
+            Exception("maximum context length exceeded"),
+        ]
+    )
+    session.run_turn("probe")
+    assert len(summarized) == 1, "compaction must not loop"
+    assert len(session.client.requests) == 2, "no third request after the retry"
+    assert any(e["type"] == "error" for e in events)
+    print("PASS a second context-length rejection ends the turn")
 
 
 def test_web_signature_violation_becomes_failed_row():
@@ -925,20 +987,29 @@ def main():
         test_session_dispatched_execution_error_persists_in_history()
         test_session_sentinel_channel_wrapping()
         test_session_channel_impersonation_rejected_and_defanged()
-        test_session_compaction_channel_detection()
-        test_compaction_pins_first_non_channel_user_message()
+        from _runner import MonkeyPatch
+
+        def patched(test):
+            patch = MonkeyPatch()
+            try:
+                test(patch)
+            finally:
+                patch.undo()
+
+        patched(test_session_compaction_channel_detection)
+        patched(test_compaction_pins_first_non_channel_user_message)
         test_tail_atomic_slice_shapes()
         test_compaction_notice_wording_and_extraction()
         test_tool_cap_reply_executes_nothing_and_is_wiped()
         test_capped_final_answer_gets_a_continuation_notice()
-        from _runner import MonkeyPatch
-
         patch = MonkeyPatch()
         try:
             test_internal_batch_error_still_drops_excess_calls(patch)
         finally:
             patch.undo()
-        test_compaction_excludes_pending_failures()
+        patched(test_compaction_excludes_pending_failures)
+        patched(test_context_length_error_compacts_and_retries_once)
+        patched(test_context_length_error_never_retries_twice)
         test_web_signature_violation_becomes_failed_row()
         test_web_events_carry_raw_and_arguments()
         test_session_tool_results_use_protocol_markers()

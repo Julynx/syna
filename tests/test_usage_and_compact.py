@@ -111,7 +111,6 @@ def _make_session(events, **overrides):
     session.dump_path = Path(tempfile.mkdtemp(prefix="syna-usage-")) / "dump.json"
     session.request_delay = 0
     session.context_budget_tokens = 10**9
-    session.max_history_messages = 10**6
     session.elide_keep_recent_messages = 0
     session.elide_interval_messages = 10**6
     session.elide_every_requests = 10**6

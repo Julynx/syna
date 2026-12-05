@@ -86,13 +86,12 @@ from ..runtime import host_shell_is_legacy_powershell, is_unleashed, workspace_r
 OUTPUT_PREVIEW_CHARS = 512
 DETAIL_CAP_CHARS = 6000
 DEFAULT_REQUEST_DELAY_S = 2
-DEFAULT_MAX_HISTORY_MESSAGES = 300
 DEFAULT_ENABLE_COMPACTION = True
 DEFAULT_MAX_STEPS_PER_TURN = 100
 DEFAULT_STEP_WARNING_REMAINING = 20
 # Fallback for the compaction trigger when the model's real context window
 # is unknown (non-OpenRouter endpoints, models missing from the list, or a
-# failed lookup). Known windows resolve to half their size instead.
+# failed lookup). Known windows resolve to 75% of their size instead.
 DEFAULT_CONTEXT_BUDGET_TOKENS = 250_000
 DEFAULT_ELIDE_KEEP_RECENT = 12
 DEFAULT_ELIDE_INTERVAL_MESSAGES = 30
@@ -581,12 +580,14 @@ def peek_context_lengths() -> dict[str, int] | None:
 
 
 def resolved_budget_for(model: str | None) -> int | None:
-    """Half the model's context window once the fetch has landed, else None.
+    """75% of the model's context window once the fetch has landed, else None.
 
     Some OpenRouter ids carry a literal `~` prefix (their router-alias
     namespace), so the lookup tries the id verbatim first and the
-    stripped form second. Half leaves room for the reply and for
-    estimate_tokens' error margin. Unknown models yield None.
+    stripped form second. 75% triggers compaction when about a quarter
+    of the window is still unused, leaving room for the reply, the
+    summarizer's own request, and estimate_tokens' error margin.
+    Unknown models yield None.
     """
     lengths = peek_context_lengths()
     if lengths is None:
@@ -595,7 +596,7 @@ def resolved_budget_for(model: str | None) -> int | None:
     context_length = lengths.get(model_id) or lengths.get(model_id.lstrip("~"))
     if not context_length:
         return None
-    return context_length // 2
+    return context_length * 3 // 4
 
 
 def resolved_context_window_for(model: str | None) -> int | None:
@@ -755,13 +756,49 @@ def _image_history_message(image: dict) -> dict:
     }
 
 
+CONTEXT_LENGTH_ERROR_MARKERS = (
+    "context length",
+    "context_length_exceeded",
+    "context length exceeded",
+    "maximum context",
+    "prompt is too long",
+    "too many tokens",
+    "input token count exceeds",
+    "reduce the length",
+    "input length exceeds",
+    "context window exceeded",
+)
+
+
+def is_context_length_error(exc: BaseException) -> bool:
+    """Whether a model-request failure looks like an over-long prompt.
+
+    Providers word the rejection differently (OpenAI "maximum context
+    length", Anthropic "prompt is too long", Gemini's token-count
+    wording), and the SDK may wrap the cause, so the check is substring
+    based on the whole chain's text. The budget is trusted otherwise:
+    this is a backstop for a configured budget larger than the model's
+    real window (custom endpoints, a failed models-list fetch), not a
+    general retry classifier.
+    """
+    seen = set()
+    current: BaseException | None = exc
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        lowered = str(current).lower()
+        if any(marker in lowered for marker in CONTEXT_LENGTH_ERROR_MARKERS):
+            return True
+        current = current.__cause__ or current.__context__
+    return False
+
+
 def resolve_context_budget(model: str | None) -> int:
     """Return the budget a new session starts with, and kick the async fetch.
 
     The start value is `context_budget_tokens` from the config, or the
     250000 default when unset. On OpenRouter and Go this is only the
     pre-fetch budget: the background models-list fetch overrides it
-    with half the model's real context window once it lands, regardless
+    with 75% of the model's real context window once it lands, regardless
     of the config value. Other endpoints and failed fetches keep the
     start value permanently. Never blocks: the fetch runs on a daemon
     thread.
@@ -926,9 +963,6 @@ class AgentSession:
         self.persist_outputs = persist_outputs
         self.injection_filter = injection_filter
         self._turn_shared_files: list[str] = []
-        self.max_history_messages = load_config().get(
-            "max_history_messages", DEFAULT_MAX_HISTORY_MESSAGES
-        )
         self.compaction_enabled = load_config().get(
             "enable_compaction", DEFAULT_ENABLE_COMPACTION
         )
@@ -1647,6 +1681,7 @@ class AgentSession:
         no_tool_streak = 0
         steps_used = 0
         step_warning_sent = False
+        context_compact_retried = False
         self._turn_shared_files = []
         repeated_calls: dict[str, int] = {}
         repeated_thinks: dict[str, int] = {}
@@ -1708,6 +1743,31 @@ class AgentSession:
                 self._finish_cancelled_turn()
                 return
             except Exception as exc:
+                if not context_compact_retried and is_context_length_error(exc):
+                    # Backstop for a budget larger than the model's real
+                    # window (custom endpoints, a failed models-list
+                    # fetch): the estimate sits under the wrong budget,
+                    # so the regular trigger never fires. Compact once
+                    # and retry; a second rejection ends the turn.
+                    context_compact_retried = True
+                    logger.warning(
+                        "The model rejected the prompt as too long (%s);"
+                        " compacting the history and retrying once.",
+                        exc,
+                    )
+                    self._emit(
+                        {
+                            "type": "status",
+                            "text": "Prompt too long; compacting history...",
+                        }
+                    )
+                    try:
+                        compacted = self._summarize_history(self.messages[1:], logger)
+                    except TurnCancelled:
+                        self._finish_cancelled_turn()
+                        return
+                    if compacted:
+                        continue
                 logger.exception("Model request failed")
                 self._emit({"type": "error", "text": f"Model request failed: {exc}"})
                 return
@@ -1960,7 +2020,7 @@ class AgentSession:
 
         While the background models-list fetch is pending (or failed, or
         the endpoint is not OpenRouter) the budget a new session started
-        with applies; once the fetch has landed, half the model's real
+        with applies; once the fetch has landed, 75% of the model's real
         context window takes over regardless of the config value.
         """
         resolved = resolved_budget_for(self.model)
@@ -1991,11 +2051,10 @@ class AgentSession:
         `_update_estimate_correction`), so code- and JSON-dense histories
         trigger when they should instead of when a 4-chars-per-token model
         guesses. Summarization is the lossy fallback and only runs when the
-        message count hits its interval or the token budget is still
-        exceeded after eliding. The first user message is excluded from
-        summarization and stays verbatim in history, but it is shown to the
-        summarizer as a labeled block so the summary represents the user's
-        request faithfully.
+        token budget is still exceeded after eliding. The first user message
+        is excluded from summarization and stays verbatim in history, but it
+        is shown to the summarizer as a labeled block so the summary
+        represents the user's request faithfully.
         """
         if not self.compaction_enabled:
             return
@@ -2006,10 +2065,7 @@ class AgentSession:
         if self._elide_old_outputs(history, total_tokens, logger):
             raw_estimate = estimate_history_tokens(self.messages)
             total_tokens = int(raw_estimate * self._estimate_correction)
-        if (
-            len(history) < self.max_history_messages
-            and total_tokens <= self._current_budget()
-        ):
+        if total_tokens <= self._current_budget():
             return
         self._summarize_history(history, logger)
 
@@ -2098,11 +2154,7 @@ class AgentSession:
         self._estimate_correction = 1.0
         self._mark_compacted_rewind_points()
         self._emit({"type": "compaction", "summary": summary})
-        logger.info(
-            "Compacted %d messages into a summary (interval=%d)",
-            len(compactable),
-            self.max_history_messages,
-        )
+        logger.info("Compacted %d messages into a summary.", len(compactable))
         return True
 
     def _select_compactable(self, history: list[dict]) -> list[dict]:

@@ -500,7 +500,6 @@ def test_budget_decision_uses_the_observed_correction(monkeypatch):
     session = AgentSession(session_id="correction-budget-test")
     session.dump_path = Path(tempfile.mkdtemp(prefix="syna-correction-")) / "dump.json"
     session.context_budget_tokens = 4500
-    session.max_history_messages = 10**6
     session.messages = [
         {"role": "system", "content": "system prompt"},
         {"role": "user", "content": "x" * 16000},
@@ -694,7 +693,6 @@ def test_session_elides_old_outputs_on_message_interval():
         session.dump_path = Path(tempfile.mkdtemp(prefix="syna-context-")) / "dump.json"
         session.request_delay = 0
         session.context_budget_tokens = 10**9
-        session.max_history_messages = 10**6
         session.elide_keep_recent_messages = 1
         session.elide_interval_messages = 2
         session.elide_every_requests = 1
@@ -742,7 +740,6 @@ def test_session_keeps_short_outputs_full_text_on_interval_path():
         session.dump_path = Path(tempfile.mkdtemp(prefix="syna-short-")) / "dump.json"
         session.request_delay = 0
         session.context_budget_tokens = 10**9
-        session.max_history_messages = 10**6
         session.elide_keep_recent_messages = 1
         session.elide_interval_messages = 2
         session.elide_every_requests = 1
@@ -789,7 +786,6 @@ def test_session_elision_is_batched_by_request_interval():
         session.dump_path = Path(tempfile.mkdtemp(prefix="syna-batch-")) / "dump.json"
         session.request_delay = 0
         session.context_budget_tokens = 10**9
-        session.max_history_messages = 10**6
         session.elide_keep_recent_messages = 1
         session.elide_interval_messages = 2
         session.elide_every_requests = 10
@@ -892,7 +888,6 @@ def test_request_prefix_is_stable_across_steps():
         session.dump_path = Path(tempfile.mkdtemp(prefix="syna-prefix-")) / "dump.json"
         session.request_delay = 0
         session.context_budget_tokens = 10**9
-        session.max_history_messages = 10**6
         session.elide_keep_recent_messages = 0
         session.elide_interval_messages = 10**6
         session.elide_every_requests = 10**6

@@ -1272,6 +1272,9 @@ class SetupConfigRequest(BaseModel):
 @app.post("/setup/api/config")
 async def save_setup_config(request: SetupConfigRequest):
     """Validate and write the provider settings into the data home .env."""
+    stored_key = (
+        dotenv_values(get_data_home() / ".env").get("OPENROUTER_API_KEY") or ""
+    ).strip()
     if request.provider == "custom":
         if not request.base_url or not request.base_url.startswith(
             ("http://", "https://")
@@ -1285,13 +1288,10 @@ async def save_setup_config(request: SetupConfigRequest):
         preset = setup.PROVIDERS[request.provider]
         base_url = preset["base_url"]
         submitted_key = request.api_key.strip()
-        if setup.submitted_key_is_mask(submitted_key):
+        if setup.submitted_key_is_mask(submitted_key, stored_key):
             # The masked placeholder means "keep the stored key"; the
             # stored one satisfies the key requirement.
             submitted_key = ""
-        stored_key = (
-            dotenv_values(get_data_home() / ".env").get("OPENROUTER_API_KEY") or ""
-        ).strip()
         if preset["needs_key"] and not submitted_key and not stored_key:
             raise HTTPException(
                 status_code=400,
@@ -1317,7 +1317,7 @@ async def save_setup_config(request: SetupConfigRequest):
         "BASE_URL": base_url,
     }
     submitted_key = request.api_key.strip()
-    if setup.submitted_key_is_mask(submitted_key):
+    if setup.submitted_key_is_mask(submitted_key, stored_key):
         # The masked placeholder round-tripped unchanged: keep the
         # stored key instead of writing the mask into .env.
         submitted_key = ""
@@ -2010,9 +2010,13 @@ async def save_settings(request: SettingsUpdateRequest):
     env_updates = {}
     if "api_key" in env_data:
         api_key = env_data["api_key"].strip()
-        # A submitted masked placeholder means "keep the stored key";
-        # writing it (or clearing it) would clobber the real secret.
-        if not setup.submitted_key_is_mask(api_key):
+        stored_key = (
+            dotenv_values(get_data_home() / ".env").get("OPENROUTER_API_KEY") or ""
+        ).strip()
+        # Only the stored key's exact mask means "keep it"; anything
+        # else (including a new key that happens to contain an ellipsis)
+        # is written and validated by the caller's expectations.
+        if not setup.submitted_key_is_mask(api_key, stored_key):
             env_updates["OPENROUTER_API_KEY"] = api_key
     if "base_url" in env_data:
         env_updates["BASE_URL"] = env_data["base_url"].strip()

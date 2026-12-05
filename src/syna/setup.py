@@ -377,9 +377,16 @@ def mask_api_key(key: str) -> str:
     return f"{key[:6]}…{key[-4:]}"
 
 
-def submitted_key_is_mask(value: str) -> bool:
-    """Whether a submitted API key is the masked placeholder, not a key."""
-    return "…" in value
+def submitted_key_is_mask(value: str, stored: str) -> bool:
+    """Whether a submitted API key is the stored key's mask, not a key.
+
+    Exact-match against `mask_api_key(stored)`: a real key can never
+    contain an ellipsis, so this is equivalent in practice, but a value
+    pasted from a formatted source with a stray ellipsis in it is then
+    validated as a key (and rejected by the prefix check) instead of
+    silently keeping the old one.
+    """
+    return bool(stored) and bool(value) and value == mask_api_key(stored)
 
 
 def config_status() -> dict:

@@ -180,9 +180,10 @@ the engine probe, brings the engine endpoint up through
 letting the user into the chat), and a one-token chat completion against
 the configured endpoint. `config_status()` returns the stored API key
 only in masked form (`mask_api_key`, head plus tail around an
-ellipsis): the ellipsis is the protocol, and a submitted value
-containing one (`submitted_key_is_mask`) means "keep the stored key",
-so the secret never round-trips through the browser. `PROVIDERS` holds
+ellipsis): the ellipsis is the protocol, and a submitted value equal to
+the stored key's exact mask (`submitted_key_is_mask`) means "keep the
+stored key", so the secret never round-trips through the browser.
+`PROVIDERS` holds
 the preset base URLs, key-page links, and
 default models (OpenRouter, OpenAI, Google Gemini, OpenCode Go, Ollama), sourced
 from the canonical constants in `config.py`.
@@ -235,7 +236,7 @@ from the canonical constants in `config.py`.
 | `subagent_check_tail_chars`         | How many transcript characters a subagent check previews (default 1200). Whole JSON-escaped messages are denser than plain output, so the transcript gets its own smaller budget; the check text always points at the full transcript path.                                   |
 | `max_steps_per_turn`                | Model requests allowed per turn (default 100). Before the cap, the model receives a wrap-up warning; past it, the turn ends with one final request reserved for a `respond` status report.                                                                                    |
 | `step_warning_remaining`            | Remaining-steps count that triggers the wrap-up warning (default 20).                                                                                                                                                                                                         |
-| `context_budget_tokens`             | The token budget a new session starts with (default 250000 when unset). On OpenRouter and Go it is only the pre-fetch value: a background fetch of the models list overrides it with half the model's real context window once it lands, regardless of this setting. Endpoints without a models list and failed fetches keep this value. When exceeded, old tool outputs are elided first and summarization runs only if the budget is still exceeded. |
+| `context_budget_tokens`             | The token budget a new session starts with (default 250000 when unset). On OpenRouter and Go it is only the pre-fetch value: a background fetch of the models list overrides it with 75% of the model's real context window once it lands, regardless of this setting. Endpoints without a models list and failed fetches keep this value. When exceeded, old tool outputs are elided first and summarization runs only if the budget is still exceeded. |
 | `elide_keep_recent_messages`        | History messages kept untouched by output elision (default 12).                                                                                                                                                                                                               |
 | `elide_keep_recent_tokens`          | Token cap on the recent elision window (default 40000): the window shrinks until its contents fit, so a fresh ten-thousand-token output cannot make the immune window grow without limit. Zero disables the cap; the newest message always stays.                              |
 | `elide_interval_messages`           | History size at which lossless output elision runs on its own, instead of waiting for the token budget (default 30). Keeps prompts small through long runs; elided outputs remain readable in the pod at their `saved_to` paths.                                              |
@@ -248,7 +249,6 @@ from the canonical constants in `config.py`.
 | `user_messages_dest`                | Pod directory holding the archived user messages (default `/user_messages`).                                                                                                                                                                                                  |
 | `verify_log_tail_chars`             | How many characters of the serialized conversation log the `review_work` reviewer receives (default 128000).                                                                                                                                                                  |
 | `config_version`                    | Internal migration marker (currently 2), written by the bundled defaults and by the one-time config migration. Never hand-edit; the migration treats a pre-versioning file's exact old default `anthropic_cache_ttl: "5m"` as stale (restores `"1h"`) and drops the retired `elide_min_chars` key, once. |
-| `max_history_messages`              | History length that triggers compaction as a safety net for degenerate all-small-message histories; the token budget is the primary trigger.                                                                                                                                  |
 | `enable_compaction`                 | Master switch for history compaction.                                                                                                                                                                                                                                         |
 | `checkpoints_enabled`               | Master switch for the web UI's rewind checkpoints (default `false`): when on, the workspace is snapshotted before each user message and the undo buttons appear; snapshots carry some per-message delay, hence the settings dialog's wording.                                 |
 | `auto_update`                       | Master switch for the launch-time self-update (default `true`): globally installed copies check PyPI on every launch and update automatically; `SYNA_NO_AUTO_UPDATE=1` overrides it. The mechanism lives in the `auto-self-update` dependency.                                 |
@@ -272,7 +272,7 @@ from the canonical constants in `config.py`.
 The data-home `config.json` is seeded from the bundled defaults on first run
 and is never re-merged with them afterwards. Upgrading the package therefore
 does not change any value in an existing install: a changed default (for
-example a recalibrated `max_history_messages`) must be applied by hand to
+example a recalibrated `context_budget_tokens`) must be applied by hand to
 `~/.syna/config.json` (repo root in a checkout).
 
 Static assets are bundled in `src/syna/assets/`: `prompt.md` (system prompt template
@@ -956,7 +956,7 @@ the loop, `ask_utils.py` sends the model requests, and
   model can re-read them in the pod. The budget a session starts with
   comes from `context_budget_tokens` (or 250000); on OpenRouter and Go
   a background fetch of the models list (one daemon thread per process,
-  started at session creation) overrides it with half the model's real
+  started at session creation) overrides it with 75% of the model's real
   context window once it lands, regardless of the config value;
   other endpoints and failed fetches keep the start value. The same
   fetch captures each model's image-input support —
@@ -995,10 +995,14 @@ the loop, `ask_utils.py` sends the model requests, and
   (clamped to sane bounds, reset on compaction and rewind) becomes the
   next trigger's multiplier - code- and JSON-dense histories run denser
   than 4 chars per token, and without this the trigger fires late.
-  Summarization runs only if the message count reaches
-  `max_history_messages` or the budget is still exceeded after elision,
+  Summarization runs only if the budget is still exceeded after elision,
   keeping the system prompt, first real user message, the compaction
-  summary, and the tail atomic message slice. The cadence rationale lives in
+  summary, and the tail atomic message slice. A provider rejection
+  naming the context length ("maximum context length", "prompt is too
+  long", ...) is a backstop trigger of its own: the turn compacts once
+  and retries the request, so a configured budget larger than the
+  model's real window (custom endpoints, a failed models-list fetch)
+  recovers instead of failing every request. The cadence rationale lives in
   [Prompt caching and prefix stability](#prompt-caching-and-prefix-stability).
 - **Step budget**: each turn allows `max_steps_per_turn` model requests; when
   `step_warning_remaining` steps are left, the model receives a wrap-up
@@ -1042,8 +1046,8 @@ the loop, `ask_utils.py` sends the model requests, and
   debugging information).
 - Neutral abort wording: after 3 consecutive failures, the task is ended with
   neutral language (the word "terminated" is completely removed).
-- Compacts history when reaching `max_history_messages` (a safety net; the
-  token budget is the primary trigger), retaining the system prompt, first
+- Compacts history when the context budget is still exceeded after
+  output elision, retaining the system prompt, first
   real user message, the compaction summary, and the trailing atomic tool
   group. The first real user message is also included in the summarizer's
   transcript as a labeled `[pinned user request]` block, so the summary

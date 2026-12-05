@@ -70,8 +70,12 @@ def test_config_status_masks_the_stored_api_key():
         assert status["api_key"].startswith("sk-or-") and status["api_key"].endswith(
             "7890"
         )
-        assert setup.submitted_key_is_mask(status["api_key"])
-        assert not setup.submitted_key_is_mask("sk-or-v1-abcdef1234567890")
+        assert setup.submitted_key_is_mask(
+            status["api_key"], "sk-or-v1-abcdef1234567890"
+        )
+        assert not setup.submitted_key_is_mask(
+            "sk-or-v1-abcdef1234567890", "sk-or-v1-abcdef1234567890"
+        ), "a real key is never its own mask"
     print("PASS config_status masks the stored key")
 
 
@@ -96,7 +100,7 @@ def test_wizard_save_keeps_stored_key_when_mask_round_trips():
                 "/setup/api/config",
                 json={
                     "provider": "openrouter",
-                    "api_key": "sk-or-v…7890",
+                    "api_key": "sk-or-…7890",
                     "model": "m",
                 },
             )
@@ -110,6 +114,47 @@ def test_wizard_save_keeps_stored_key_when_mask_round_trips():
             get_env.cache_clear()
             load_config.cache_clear()
     print("PASS the wizard keeps the stored key when the mask round-trips")
+
+
+def test_wizard_rejects_an_ellipsis_value_that_is_not_the_mask():
+    """A pasted value with a stray ellipsis is a bad key, not 'keep it'.
+
+    Substring-matching any ellipsis would silently keep the stored key
+    while the user believes a new one was saved; exact-match sends this
+    to the prefix validation instead.
+    """
+    from fastapi.testclient import TestClient
+
+    from syna import server
+
+    with temp_data_home() as home:
+        env_path = home / ".env"
+        env_path.write_text(
+            "OPENROUTER_API_KEY=sk-or-v1-abcdef1234567890\nMODEL=old-model\n"
+        )
+        from syna.config import get_env, load_config
+
+        get_env.cache_clear()
+        load_config.cache_clear()
+        try:
+            client = TestClient(server.app)
+            response = client.post(
+                "/setup/api/config",
+                json={
+                    "provider": "openrouter",
+                    "api_key": "…sk-or-v1-abcdef1234567890",
+                    "model": "m",
+                },
+            )
+            assert response.status_code == 400
+            saved = env_path.read_text(encoding="utf-8")
+            assert "OPENROUTER_API_KEY=sk-or-v1-abcdef1234567890" in saved, (
+                "a rejected key must not be written"
+            )
+        finally:
+            get_env.cache_clear()
+            load_config.cache_clear()
+    print("PASS an ellipsis value that is not the mask is rejected as a bad key")
 
 
 def test_wizard_save_still_requires_a_key_when_none_stored():
@@ -181,17 +226,19 @@ def test_settings_save_treats_the_masked_key_as_keep_existing():
     server._reset_browser = lambda: None
     server._spawn_restart = lambda: None
     try:
-        request = server.SettingsUpdateRequest(
-            env={"api_key": "sk-or-v…7890", "model": "new-model"},
-            config={"max_steps_per_turn": 50},
-        )
-        result = asyncio.run(server.save_settings(request))
-        assert result == {"status": "ok", "restarting": True}
-        assert "OPENROUTER_API_KEY" not in captured["env"], (
-            "the masked placeholder must not overwrite or clear the key"
-        )
-        assert captured["env"]["MODEL"] == "new-model"
-        assert captured["config"]["max_steps_per_turn"] == 50
+        with temp_data_home() as home:
+            (home / ".env").write_text("OPENROUTER_API_KEY=sk-or-v1-abcdef1234567890\n")
+            request = server.SettingsUpdateRequest(
+                env={"api_key": "sk-or-…7890", "model": "new-model"},
+                config={"max_steps_per_turn": 50},
+            )
+            result = asyncio.run(server.save_settings(request))
+            assert result == {"status": "ok", "restarting": True}
+            assert "OPENROUTER_API_KEY" not in captured["env"], (
+                "the masked placeholder must not overwrite or clear the key"
+            )
+            assert captured["env"]["MODEL"] == "new-model"
+            assert captured["config"]["max_steps_per_turn"] == 50
     finally:
         server.setup.write_env_file = original_write
         config.save_config = original_save
@@ -459,6 +506,7 @@ def main():
         [
             test_config_status_masks_the_stored_api_key,
             test_wizard_save_keeps_stored_key_when_mask_round_trips,
+            test_wizard_rejects_an_ellipsis_value_that_is_not_the_mask,
             test_wizard_save_still_requires_a_key_when_none_stored,
             test_settings_save_rejects_unknown_config_keys,
             test_settings_save_treats_the_masked_key_as_keep_existing,

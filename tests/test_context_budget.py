@@ -2,7 +2,7 @@
 
 The budget a session starts with comes from the config (or the 250000
 default). On OpenRouter a background fetch of the models list overrides
-it with half the model's real context window once it lands, regardless
+it with 75% of the model's real context window once it lands, regardless
 of the config value; pending, failed, and non-OpenRouter cases keep the
 start value. All network access is faked: these tests must stay
 offline.
@@ -79,10 +79,10 @@ def test_resolved_window_wins_once_the_fetch_lands(monkeypatch):
         monkeypatch,
         {"z-ai/glm-flash-latest": 1048576, "~z-ai/glm-flash-latest": 1048576},
     )
-    assert resolved_budget_for("~z-ai/glm-flash-latest") == 524_288, (
+    assert resolved_budget_for("~z-ai/glm-flash-latest") == 786_432, (
         "tilde-prefixed ids are real OpenRouter ids and match verbatim"
     )
-    assert resolved_budget_for("z-ai/glm-flash-latest") == 524_288, (
+    assert resolved_budget_for("z-ai/glm-flash-latest") == 786_432, (
         "the stripped form still matches ids listed without the tilde"
     )
 
@@ -115,8 +115,8 @@ def test_pending_or_failed_fetch_keeps_the_start_value(monkeypatch):
         "_context_lengths_cache",
         {"z-ai/glm-flash-latest": 1048576},
     )
-    assert session._current_budget() == 524_288, (
-        "once the fetch lands, half the real window wins regardless of the start value"
+    assert session._current_budget() == 786_432, (
+        "once the fetch lands, 75% of the real window wins regardless of the start value"
     )
 
 

@@ -16,7 +16,6 @@ from _runner import run_suite
 from syna import paths
 from syna import setup as setup_module
 from syna.config import read_asset_text
-from syna.conversation.session import DEFAULT_MAX_HISTORY_MESSAGES
 
 
 def test_bundled_assets_resolve():
@@ -26,9 +25,21 @@ def test_bundled_assets_resolve():
     assert paths.asset_path("chat.html").is_file()
 
 
-def test_bundled_config_matches_code_defaults():
+def test_bundled_config_carries_direct_indexed_keys():
+    """Keys the code indexes directly must exist in the bundled config.
+
+    A missing key here does not crash `load_config` (the merge fills
+    absent keys), but direct indexing like `config["retry"]` and
+    feature switches with no fallback constant depend on the bundled
+    file carrying them; this guards renames and accidental drops.
+    """
     bundled = json.loads(read_asset_text("config.json"))
-    assert bundled["max_history_messages"] == DEFAULT_MAX_HISTORY_MESSAGES == 300
+    assert "retry" in bundled
+    assert "initial_interval_ms" in bundled["retry"]
+    assert "max_elapsed_time_ms" in bundled["retry"]
+    assert "max_steps_per_turn" in bundled
+    assert "enable_compaction" in bundled
+    assert "tool_permissions" in bundled
 
 
 def test_load_config_merges_defaults_under_user_values():
@@ -63,7 +74,7 @@ def test_load_config_merges_defaults_under_user_values():
             merged["retry"]["initial_interval_ms"]
             == bundled["retry"]["initial_interval_ms"]
         ), "retry keys the user did not set keep their bundled values"
-        assert merged["max_history_messages"] == bundled["max_history_messages"], (
+        assert merged["max_steps_per_turn"] == bundled["max_steps_per_turn"], (
             "keys absent from the user's file appear with bundled values"
         )
     finally:
@@ -803,7 +814,7 @@ def main():
     run_suite(
         [
             test_bundled_assets_resolve,
-            test_bundled_config_matches_code_defaults,
+            test_bundled_config_carries_direct_indexed_keys,
             test_load_config_merges_defaults_under_user_values,
             test_config_migration_repairs_a_stale_default,
             test_config_migration_survives_a_failing_write,
