@@ -593,7 +593,11 @@ def test_load_go_allowance_skips_off_go_and_caches(monkeypatch):
     )
 
     monkeypatch.setattr(session_module, "_go_allowance_cache", None)
-    monkeypatch.setattr(session_module, "_go_allowance_fetched_at", 0.0)
+    monkeypatch.setattr(
+        session_module,
+        "_go_allowance_fetched_at",
+        time.monotonic() - 2 * session_module.GO_ALLOWANCE_TTL_S,
+    )
     monkeypatch.setattr(
         session_module,
         "get_env",
