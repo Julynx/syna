@@ -206,6 +206,9 @@ def test_host_watcher_cap_kills_the_process(monkeypatch):
                 time.sleep(0.1)
             assert state == "exited", state
             assert process.exit_code == processes.CAP_EXIT_CODE
+            notice_deadline = time.monotonic() + 5
+            while not completions and time.monotonic() < notice_deadline:
+                time.sleep(0.05)
             assert completions, "the capped process fired no completion notice"
             assert "runtime cap" in completions[0]["model_notice"]
         finally:
