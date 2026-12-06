@@ -29,6 +29,7 @@ from ..config import (
     get_env,
     get_logger,
     load_config,
+    load_request_timeout_ms,
 )
 
 TRANSCRIPTIONS_ENDPOINT = "https://openrouter.ai/api/v1/audio/transcriptions"
@@ -170,7 +171,7 @@ def _post_to_openrouter(endpoint: str, payload: dict) -> httpx.Response:
     api_key = get_env().get("OPENROUTER_API_KEY")
     if not api_key:
         raise SpeechError("OPENROUTER_API_KEY is not set in the .env file.")
-    timeout_s = load_config().get("timeout_ms", DEFAULT_REQUEST_TIMEOUT_MS) / 1000
+    timeout_s = load_request_timeout_ms() / 1000
     try:
         response = httpx.post(
             endpoint,

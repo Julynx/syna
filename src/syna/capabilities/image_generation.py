@@ -21,6 +21,7 @@ from ..config import (
     get_env,
     get_logger,
     load_config,
+    load_request_timeout_ms,
 )
 
 IMAGE_ENDPOINT = "https://openrouter.ai/api/v1/images"
@@ -92,7 +93,7 @@ def generate_image(prompt: str, settings: ImageSettings) -> GeneratedImage:
     api_key = get_env().get("OPENROUTER_API_KEY")
     if not api_key:
         raise ImageGenerationError("OPENROUTER_API_KEY is not set in the .env file.")
-    timeout_s = load_config().get("timeout_ms", DEFAULT_REQUEST_TIMEOUT_MS) / 1000
+    timeout_s = load_request_timeout_ms() / 1000
     try:
         response = httpx.post(
             IMAGE_ENDPOINT,

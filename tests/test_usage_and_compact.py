@@ -253,6 +253,57 @@ def test_compaction_resets_the_estimate_correction():
     )
 
 
+def test_compaction_requests_run_at_low_effort_with_an_extended_timeout(monkeypatch):
+    """The summarizer works through a huge transcript at the cheapest effort.
+
+    A high reasoning effort over a near-budget transcript is what made
+    compaction slow enough to time out and fail; the summarizer writes
+    one summary, so it does not need the main agent's depth. Endpoints
+    without an effort field keep the field unset. The request gets twice
+    the normal read timeout, because its failure ("continuing with full
+    history") leaves the session over budget.
+    """
+    import syna.conversation.session as session_module
+
+    TOOL_REGISTRY["smoke_tool"] = lambda label="unlabeled": f"ran: {label}"
+    register_container(FakePod())
+    monkeypatch.setattr(session_module, "load_request_timeout_ms", lambda: 200000)
+
+    def run_a_compaction(thinking_effort):
+        session = _make_session([])
+        session.thinking_effort = thinking_effort
+        session.client = FakeChat(
+            [
+                _make_tool_call_reply(
+                    "smoke_tool", {"label": "y" * 2000}, call_id="call_1"
+                ),
+                FakeMessage(content="done", tool_calls=None),
+            ]
+        )
+        session.run_turn("probe")
+        session.client = FakeChat([FakeMessage(content="the summary", tool_calls=None)])
+        session.compact_now()
+        return session.client.requests[0]
+
+    try:
+        request = run_a_compaction("medium")
+        assert request["reasoning"] == {"effort": "low"}, (
+            "the summarizer must not run at the main agent's effort"
+        )
+        assert request["timeout_ms"] == 400000, (
+            "compaction needs twice the normal read timeout"
+        )
+
+        request = run_a_compaction(None)
+        assert "reasoning" not in request, (
+            "an endpoint without an effort field must not receive one"
+        )
+        assert request["timeout_ms"] == 400000
+    finally:
+        unregister_container()
+        TOOL_REGISTRY.pop("smoke_tool", None)
+
+
 def test_manual_compact_elides_with_the_corrected_budget():
     """compact_now uses the corrected token total, like the automatic path.
 
@@ -405,6 +456,7 @@ def main():
             test_main_loop_pairs_the_estimate_with_real_usage,
             test_summarizer_requests_accumulate_without_emitting,
             test_compaction_resets_the_estimate_correction,
+            test_compaction_requests_run_at_low_effort_with_an_extended_timeout,
             test_manual_compact_elides_with_the_corrected_budget,
             test_compact_now_without_compactable_announces_nothing,
             test_compact_now_ignores_the_master_switch,

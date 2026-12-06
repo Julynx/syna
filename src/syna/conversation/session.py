@@ -37,6 +37,7 @@ from ..config import (
     load_elide_user_message_head_chars,
     load_max_tool_calls_per_reply,
     load_output_limit_chars,
+    load_request_timeout_ms,
     load_user_message_archive_min_chars,
     normalize_base_url,
     read_asset_text,
@@ -2107,6 +2108,15 @@ class AgentSession:
         True when a summary was spliced into history; False when
         nothing was compactable or the summarizer request failed (the
         failure self-reports through its own error event).
+
+        The summarizer runs at reasoning effort "low": it writes one
+        summary, not a chain of tool calls, and a high effort over a
+        near-budget transcript is exactly what made compaction slow
+        enough to time out and fail. Endpoints without an effort field
+        keep it unset. The request gets twice the normal read timeout,
+        because the transcript it must read is the largest request in
+        the session and its failure ("continuing with full history")
+        leaves the session over budget.
         """
         compactable = self._select_compactable(history)
         if not compactable:
@@ -2125,10 +2135,11 @@ class AgentSession:
                     self.compaction_prompt, compactable, pinned_message
                 ),
                 delay=self.request_delay,
-                effort=self.thinking_effort,
+                effort="low" if self.thinking_effort else None,
                 response_format=None,
                 session_id=self.session_id,
                 usage_callback=self._record_usage,
+                timeout_ms=2 * load_request_timeout_ms(),
             )
             summary = (
                 summary_msg.get("content") or ""

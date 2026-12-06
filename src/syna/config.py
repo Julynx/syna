@@ -501,6 +501,11 @@ def get_session_dump_path(session_id: str | None = None) -> Path:
     return _contained_data_home_path(dump_file_name, "message-session-log.json")
 
 
+def load_request_timeout_ms() -> int:
+    """Return the model-request timeout in milliseconds from the configuration."""
+    return int(load_config().get("timeout_ms", DEFAULT_REQUEST_TIMEOUT_MS))
+
+
 def load_command_timeout_s() -> int:
     """Return the per-command timeout in seconds from the configuration.
 
