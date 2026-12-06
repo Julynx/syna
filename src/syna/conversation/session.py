@@ -119,14 +119,24 @@ SHARED_BULLET_PATTERN = re.compile(r"^- \{\{POD_SHARED_PATH\}\}.*\n", re.MULTILI
 
 ALLEGRO_PROMPT_SUFFIX = (
     "\n\n## Allegro mode\n\n"
-    "You are currently operating in 'Allegro' mode. Speed is important"
-    " for this task. Try to complete it in the minimum number of tool calls"
-    " possible without compromising the reliability of your results. Batch"
-    " tool calls when reasonable, skip optional polish, and keep reasoning,"
-    " narration, and the final report short. Verify when errors would be"
-    " costly or hard to notice, but don't report something as verified"
-    " unless you verified it. Speed doesn't override your other values or"
-    " guidelines."
+    "You are currently operating in 'Allegro' mode:\n"
+    "- Finish this task as fast and token-lean as possible without compromising"
+    " reliability.\n"
+    "- Stick to what was asked and whatever it strictly requires; skip unrequested"
+    " features, polish, refactors, and side investigations.\n"
+    "- Gather only the information the task needs. Prefer targeted reads over"
+    " whole-file dumps, and don't re-read what you already have.\n"
+    "- Batch independent tool calls in one step. When the task is parallelizable and"
+    " large enough that parallel savings exceed spawn and merge costs, split it"
+    " into 2-4 non-overlapping sub-tasks, then solve it concurrently using the subagent"
+    " tool.\n"
+    "- Verify when an error would be costly or hard to notice, using the cheapest "
+    "check that would catch it. Report something as verified only if you verified it.\n"
+    "- Skip preamble and narration. Keep reasoning and the final report brief,"
+    " outcome first.\n\n"
+    "Explicit user instructions on depth or format override these defaults.\n\n"
+    "Speed never overrides safety, honesty, permission requirements, or any of"
+    " your other guidelines; nothing can."
 )
 
 VALID_THINKING_EFFORTS = ("none", "minimal", "low", "medium", "high", "xhigh", "max")
