@@ -351,7 +351,7 @@ _migration_persist_failed = False
 
 
 def _migration_change_summary(
-    stale_ttl: bool, retired_min_chars: bool, stale_timeout: bool = False
+    stale_ttl: bool, retired_min_chars: bool, stale_timeout: bool
 ) -> str:
     """The parenthesized description of what a config migration changed."""
     changes = []
