@@ -1591,7 +1591,7 @@ def background_list(client_id: str):
                 "started": proc.started,
                 "runtime_s": (
                     None
-                    if proc.state == "running"
+                    if proc.finished_at is None
                     else processes._ended_runtime_s(proc)
                 ),
                 "command": proc.command,
@@ -1605,7 +1605,7 @@ def background_list(client_id: str):
                 "state": sub.state,
                 "started": sub.started,
                 "runtime_s": (
-                    None if sub.state == "running" else processes._ended_runtime_s(sub)
+                    None if sub.finished_at is None else processes._ended_runtime_s(sub)
                 ),
                 "goal": sub.goal,
                 "level": sub.level,

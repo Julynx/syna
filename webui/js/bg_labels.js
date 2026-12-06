@@ -66,9 +66,10 @@ function bgListStateLabel(kind, row) {
 
 /* Compact elapsed time for the list cards: live runtime for running
    work (Date.now minus started), total runtime for finished work (the
-   server-computed runtime_s, which uses pod stamps where available so
-   host/pod clock skew cannot stretch it). One quantity, both states:
-   how long the work has run or ran. */
+   server-computed runtime_s; processes prefer pod stamps so host/pod
+   clock skew cannot stretch it, subagents use host stamps, which
+   share one clock). One quantity, both states: how long the work has
+   run or ran. */
 function bgRuntimeLabel(started, runtimeS) {
   const seconds = Math.max(
     0,
