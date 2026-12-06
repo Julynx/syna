@@ -9,6 +9,7 @@ stop request is detached with the hung-call notice.
 """
 
 import sys
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -218,6 +219,47 @@ def test_call_deadline_composition(monkeypatch: MonkeyPatch):
     )
 
 
+def test_stop_during_a_stalled_model_request_ends_the_turn(monkeypatch: MonkeyPatch):
+    """Stop pressed mid-request unwinds at the retry boundary.
+
+    The stalled request's transport error would otherwise be retried on
+    a schedule the cancel event cannot interrupt; the wiring hands the
+    session's event to ask_question so a set event raises TurnCancelled
+    at the retry boundary and the turn ends as interrupted immediately.
+    """
+    import httpx
+
+    from syna.conversation.session import AgentSession
+
+    events = []
+    session = AgentSession(session_id="cancel-test", on_event=events.append)
+    session.dump_path = Path(tempfile.mkdtemp(prefix="syna-cancel-")) / "dump.json"
+    session.request_delay = 0
+    session.context_budget_tokens = 10**9
+    cancel_event = session._cancel_event
+
+    class StalledChat:
+        def __init__(self):
+            self.chat = self
+            self.sends = 0
+
+        def send(self, **request):
+            self.sends += 1
+            cancel_event.set()
+            raise httpx.ReadTimeout("The read operation timed out")
+
+    session.client = StalledChat()
+    session.run_turn("probe")
+
+    assert session.client.sends == 1, (
+        "no retry is sent once the user's stop is observed"
+    )
+    assert any(
+        event.get("type") == "status" and event.get("text") == "Interrupted."
+        for event in events
+    ), events
+
+
 def main():
     """Run every cancellation test and report a summary."""
     run_suite(
@@ -233,6 +275,7 @@ def main():
             test_call_deadline_composition,
             test_parse_reports_a_hung_call_as_timeout,
             test_parse_reports_a_stopped_call_as_timeout,
+            test_stop_during_a_stalled_model_request_ends_the_turn,
         ]
     )
 

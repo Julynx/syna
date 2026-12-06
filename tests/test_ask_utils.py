@@ -265,6 +265,84 @@ def test_timeout_ms_rides_the_request(monkeypatch):
     )
 
 
+def test_cancel_event_ends_the_retries_before_a_resend(monkeypatch):
+    """A Stop pressed during a stalled request unwinds instead of re-sending."""
+    import threading
+
+    event = threading.Event()
+    event.set()
+    client, chat = _flaky_client(99, httpx.ReadTimeout("The read operation timed out"))
+    monkeypatch.setattr(ask_utils, "load_config", lambda: {"max_output_tokens": 100})
+    pauses = []
+    monkeypatch.setattr(ask_utils.time, "sleep", lambda seconds: pauses.append(seconds))
+    try:
+        ask_utils.ask_question(
+            client,
+            "test/model",
+            [{"role": "user", "content": "hi"}],
+            delay=0,
+            cancel_event=event,
+        )
+    except ask_utils.TurnCancelled:
+        pass
+    else:
+        raise AssertionError("a set cancel event must unwind the request")
+    assert chat.sends == 1, "no retry is sent once cancellation is observed"
+    assert pauses == [0], "only the attempt delay ran; the retry pause never started"
+
+
+def test_cancel_during_the_retry_pause_skips_the_remaining_retries(monkeypatch):
+    """The pause is a wait on the event, so Stop ends it immediately."""
+    import threading
+
+    event = threading.Event()
+
+    class StopMidRequest:
+        def __init__(self):
+            self.chat = self
+            self.sends = 0
+
+        def send(self, **request):
+            self.sends += 1
+            event.set()
+            raise httpx.ReadTimeout("The read operation timed out")
+
+    chat = StopMidRequest()
+    monkeypatch.setattr(ask_utils, "load_config", lambda: {"max_output_tokens": 100})
+    pauses = []
+    monkeypatch.setattr(ask_utils.time, "sleep", lambda seconds: pauses.append(seconds))
+    try:
+        ask_utils.ask_question(
+            chat,
+            "test/model",
+            [{"role": "user", "content": "hi"}],
+            delay=0,
+            cancel_event=event,
+        )
+    except ask_utils.TurnCancelled:
+        pass
+    else:
+        raise AssertionError("cancellation during the pause must unwind the request")
+    assert chat.sends == 1, "the pause ended early and no retry was sent"
+    assert pauses == [0], "the pause waits on the event, not on time.sleep"
+
+
+def test_cancel_event_does_not_disturb_a_successful_request():
+    import threading
+
+    event = threading.Event()
+    event.set()
+    client, _captured = _fake_client()
+    reply = ask_utils.ask_question(
+        client,
+        "test/model",
+        [{"role": "user", "content": "hi"}],
+        delay=0,
+        cancel_event=event,
+    )
+    assert reply["content"] == "done"
+
+
 def main():
     """Run every ask_utils test and report a summary."""
     run_suite(
@@ -281,6 +359,9 @@ def main():
             test_transport_error_exhausts_retries_and_raises,
             test_non_transport_errors_are_not_retried,
             test_timeout_ms_rides_the_request,
+            test_cancel_event_ends_the_retries_before_a_resend,
+            test_cancel_during_the_retry_pause_skips_the_remaining_retries,
+            test_cancel_event_does_not_disturb_a_successful_request,
         ]
     )
 

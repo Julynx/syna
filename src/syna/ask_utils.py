@@ -2,6 +2,7 @@
 
 import json
 import os
+import threading
 import time
 import traceback
 from collections.abc import Callable
@@ -57,6 +58,15 @@ class ReplyRejected(Exception):
         super().__init__(reason)
         self.reason = reason
         self.raw_content = raw_content
+
+
+class TurnCancelled(Exception):
+    """Raised when the current agent turn is cancelled.
+
+    Lives here, next to the model-request plumbing, so the transport
+    retry can unwind a turn mid-request without importing the session
+    module (which imports this one).
+    """
 
 
 def show_welcome():
@@ -194,13 +204,20 @@ def _log_response_meta(logger, response, attempt: int) -> None:
     logger.info("Model response meta: %s", ", ".join(parts))
 
 
-def _send_with_retries(client, request, headers, timeout_ms, logger):
+def _send_with_retries(client, request, headers, timeout_ms, logger, cancel_event=None):
     """Send one chat request, retrying network-class transport failures.
 
     Two retries with a growing pause; the final transport error is
     re-raised for the caller's normal error handling. Retries the
     request as-is: the wire copy in `request` is unchanged between
     attempts, and usage accounting only sees attempts that returned.
+
+    A cancel event makes the retry stop early: a set event between
+    attempts raises `TurnCancelled` instead of sending again, and the
+    pause is an `Event.wait`, so a Stop pressed during a stalled
+    request ends the turn within one pause instead of after every
+    retry. None keeps the retry unconditional (CLI paths without a
+    session).
     """
     for retry in range(REQUEST_RETRIES + 1):
         try:
@@ -210,6 +227,7 @@ def _send_with_retries(client, request, headers, timeout_ms, logger):
                 )
             return client.chat.send(**request, http_headers=headers or None)
         except httpx.TransportError as exc:
+            _abort_if_cancelled(cancel_event)
             if retry == REQUEST_RETRIES:
                 raise
             pause = REQUEST_RETRY_DELAYS_S[retry]
@@ -218,7 +236,17 @@ def _send_with_retries(client, request, headers, timeout_ms, logger):
                 exc,
                 pause,
             )
-            time.sleep(pause)
+            if cancel_event is None:
+                time.sleep(pause)
+            else:
+                cancel_event.wait(pause)
+            _abort_if_cancelled(cancel_event)
+
+
+def _abort_if_cancelled(cancel_event) -> None:
+    """Raise TurnCancelled when the given cancel event has been set."""
+    if cancel_event is not None and cancel_event.is_set():
+        raise TurnCancelled()
 
 
 def ask_question(
@@ -235,6 +263,7 @@ def ask_question(
     tool_choice: str | dict | None = None,
     usage_callback: Callable[[int | None, int | None], None] | None = None,
     timeout_ms: int | None = None,
+    cancel_event: threading.Event | None = None,
 ) -> dict:
     """Send conversation messages to the model and record its response.
 
@@ -263,6 +292,10 @@ def ask_question(
             when the endpoint does not report one.
         timeout_ms: Optional per-request timeout override in
             milliseconds. None uses the client's configured timeout.
+        cancel_event: Optional threading.Event for the session's
+            cancellation state. Set between retry attempts, the request
+            aborts with TurnCancelled instead of being re-sent, and the
+            retry pauses end early. None retries unconditionally.
 
     Returns:
         The assistant message dictionary appended to history.
@@ -290,7 +323,9 @@ def ask_question(
             request.update(cache_control_fields(model))
             headers = opencode_session_headers(session_id)
             _write_dump(dump_path, request)
-            response = _send_with_retries(client, request, headers, timeout_ms, logger)
+            response = _send_with_retries(
+                client, request, headers, timeout_ms, logger, cancel_event
+            )
             _log_response_meta(logger, response, attempt)
             if usage_callback is not None:
                 usage = getattr(response, "usage", None)

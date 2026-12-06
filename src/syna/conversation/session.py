@@ -14,7 +14,7 @@ from openrouter import OpenRouter
 from openrouter.components.chatresult import ChatResult
 from openrouter.utils import BackoffStrategy, RetryConfig
 
-from ..ask_utils import ReplyRejected, ask_question
+from ..ask_utils import ReplyRejected, TurnCancelled, ask_question
 from ..capabilities.verification import (
     REVIEW_TOOL_NAME,
     pop_conversation_log_provider,
@@ -236,10 +236,6 @@ def build_sentinel_violation_warning() -> str:
         " cannot write. Provide clean messages only."
         " After repeated violations the task is ended and control returns to the user."
     )
-
-
-class TurnCancelled(Exception):
-    """Raised when the current agent turn is cancelled."""
 
 
 CANCEL_NOTICES = {
@@ -1742,6 +1738,7 @@ class AgentSession:
                     tools=self.tool_definitions,
                     tool_choice="auto",
                     usage_callback=self._record_main_usage,
+                    cancel_event=self._cancel_event,
                 )
             except ReplyRejected as exc:
                 defanged = defang_sentinels(exc.raw_content)
@@ -2150,6 +2147,7 @@ class AgentSession:
                 session_id=self.session_id,
                 usage_callback=self._record_usage,
                 timeout_ms=2 * load_request_timeout_ms(),
+                cancel_event=self._cancel_event,
             )
             summary = (
                 summary_msg.get("content") or ""
@@ -2269,6 +2267,7 @@ class AgentSession:
                 tools=self.tool_definitions,
                 tool_choice="none",
                 usage_callback=self._record_usage,
+                cancel_event=self._cancel_event,
             )
         except TurnCancelled:
             self._finish_cancelled_turn()

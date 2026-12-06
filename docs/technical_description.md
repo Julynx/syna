@@ -1157,7 +1157,11 @@ to a dead connection) are retried twice with 5 s and 15 s pauses, and
 other failures propagate unchanged; on OpenRouter, rate limiting and
 server errors answer with status codes the SDK's own retry already
 handles. The optional `timeout_ms` override replaces the client's
-configured read timeout for one request.
+configured read timeout for one request. A `cancel_event` ends the
+retries early: a Stop pressed during a stalled request raises
+`TurnCancelled` at the retry boundary instead of waiting out every
+retry, and the pauses wait on the event so they end the moment the
+stop lands.
 When a `session_id` is given, the request-body routing fields
 are chosen per endpoint family by `sticky_routing_fields` (session_id on
 OpenRouter, prompt_cache_key on OpenAI, nothing on other custom
