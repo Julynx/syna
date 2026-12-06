@@ -814,7 +814,7 @@ def process(action: str, args: dict):
     * `check`: `name` (string, required): the process name the spawn returned. Returns state, running time, and the last characters of stdout and stderr.
     * `kill`: `name` (string, required): the process name the spawn returned. Kills the process and blocks until it has ended (bounded: a SIGKILL follows the stop signal), so the response carries the final exit code; its output files are preserved.
 
-    Spawn only commands expected to outlast the command timeout; anything shorter is one `execute_command` call instead of a spawn plus check or wait.
+    Use this tool for commands expected to take more than the command timeout. Otherwise, prefer the faster `execute_command` tool.
     """
     args = args or {}
     if action == "spawn":
