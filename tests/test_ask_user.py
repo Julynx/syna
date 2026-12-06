@@ -233,9 +233,13 @@ def test_server_permission_flag_survives_a_subagent_tagged_question():
 
     thread = threading.Thread(target=ask_permission, daemon=True)
     thread.start()
+    # Wait for the observable side effect, not the internal flag: open()
+    # marks the question active before the request push lands, so an
+    # active poll can exit in the gap and read an empty event list.
     deadline = time.time() + 5
-    while not record.pending_question.active and time.time() < deadline:
+    while not events and time.time() < deadline:
         time.sleep(0.02)
+    assert events, "the asker thread never pushed the interaction request"
     assert events[0]["permission"] is True
     assert record.answer_pending_question("Allow this call", include_kind=True) == (
         True,
