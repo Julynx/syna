@@ -806,13 +806,15 @@ def _runtime_cap_argument(args: dict) -> tuple[int | None, str | None]:
 
 def process(action: str, args: dict):
     """
-    Run a command as a detached background process. The spawn call returns immediately with a process name, while the command keeps running in the pod. Spawning a process allows you to keep working while its command runs, or wait for it by name using the `wait_for` tool. You will be notified with a message when a process you spawn finishes. Use this tool over execute_command for long-running commands.
+    Run a command as a detached background process. The spawn call returns immediately with a process name, while the command keeps running in the pod. Spawning a process allows you to keep working while its command runs, or wait for it by name using the `wait_for` tool. You will be notified with a message when a process you spawn finishes.
     - `action` (string, required): must be either `spawn`, `check`, or `kill`.
     - `args` (object, required): the arguments for that action; see the list below.
 
     * `spawn`: `command` (string, required): the bash command to run; `name` (string, optional): a short string of your choice (letters, digits, dots, hyphens). Generated programatically if not specified; `max_runtime_s` (integer, optional): seconds the process may run before its runtime cap kills it; the configured default applies when omitted.
     * `check`: `name` (string, required): the process name the spawn returned. Returns state, running time, and the last characters of stdout and stderr.
     * `kill`: `name` (string, required): the process name the spawn returned. Kills the process and blocks until it has ended (bounded: a SIGKILL follows the stop signal), so the response carries the final exit code; its output files are preserved.
+
+    Spawn only commands that will genuinely run for a long time or indefinitely: downloads, builds, training jobs, servers, sleeps, or anything expected to outlast the command timeout. For anything expected to finish within it, use `execute_command` instead: it returns the output in one step, while a spawn costs extra calls to check or wait for a result that is ready almost immediately.
     """
     args = args or {}
     if action == "spawn":
