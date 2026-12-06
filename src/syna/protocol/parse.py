@@ -37,8 +37,11 @@ from ..capabilities.tools import (
 from ..capabilities.verification import (
     REVIEW_TOOL_NAME,
     current_conversation_log_provider,
+    current_turn_cancel_event,
     pop_conversation_log_provider,
+    pop_turn_cancel_event,
     set_conversation_log_provider,
+    set_turn_cancel_event,
 )
 from ..capabilities.web_search import search_deadline_s
 from ..config import (
@@ -374,6 +377,7 @@ def execute_tool_with_timeout(
     runtime_key = get_runtime_key()
     responder = get_responder()
     log_provider = current_conversation_log_provider()
+    turn_cancel_event = current_turn_cancel_event()
     background_level = get_background_level()
     background_allegro = get_background_allegro()
     background_record = get_background_record()
@@ -389,6 +393,7 @@ def execute_tool_with_timeout(
             register_responder(responder)
         if log_provider is not None:
             set_conversation_log_provider(log_provider)
+        set_turn_cancel_event(turn_cancel_event)
         set_background_level(background_level)
         set_background_allegro(background_allegro)
         set_background_record(background_record)
@@ -407,6 +412,7 @@ def execute_tool_with_timeout(
             set_background_allegro(None)
             set_background_record(None)
             pop_conversation_log_provider()
+            pop_turn_cancel_event()
             unregister_responder()
             if container is not None:
                 unregister_container()

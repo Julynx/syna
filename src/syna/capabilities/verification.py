@@ -13,12 +13,13 @@ import json
 import threading
 import uuid
 
-from ..ask_utils import ask_question
+from ..ask_utils import TurnCancelled, ask_question
 from ..config import (
     DEFAULT_MODEL,
     get_env,
     get_logger,
     is_openrouter_base_url,
+    load_request_timeout_ms,
     load_verify_log_tail_chars,
     read_asset_text,
 )
@@ -43,6 +44,21 @@ def pop_conversation_log_provider() -> None:
 def current_conversation_log_provider():
     """Return this thread's provider, or None outside an agent turn."""
     return getattr(_review_log, "provider", None)
+
+
+def set_turn_cancel_event(event) -> None:
+    """Record the running turn's cancellation event for the reviewer."""
+    _review_log.turn_cancel_event = event
+
+
+def pop_turn_cancel_event() -> None:
+    """Forget the turn cancellation event on this thread."""
+    _review_log.turn_cancel_event = None
+
+
+def current_turn_cancel_event():
+    """Return this thread's turn cancellation event, or None outside a turn."""
+    return getattr(_review_log, "turn_cancel_event", None)
 
 
 def load_verifier_model() -> str | None:
@@ -91,7 +107,11 @@ def run_verification(summary: str):
 
     Follows the inspect_image convention: never raises, never stops the
     tool batch: failures come back as {'error': ...} so the agent knows
-    verification did not happen.
+    verification did not happen. The request is the session's largest
+    single request (the serialized conversation tail at high effort), so
+    it gets twice the normal read timeout; a Stop pressed during it
+    aborts the request at the transport-retry boundary and the tool
+    reports the cancellation instead of a failure.
     """
     logger = get_logger()
     provider = current_conversation_log_provider()
@@ -134,7 +154,11 @@ def run_verification(summary: str):
                 # Each review is its own conversation: OpenCode Go's
                 # required session header needs a stable id for it.
                 session_id=f"syna-reviewer-{uuid.uuid4().hex[:12]}",
+                timeout_ms=2 * load_request_timeout_ms(),
+                cancel_event=current_turn_cancel_event(),
             )
+    except TurnCancelled:
+        return {"error": "The verification request was cancelled."}
     except Exception as exc:
         logger.exception("Work verification request failed")
         return {"error": f"The verification request failed: {exc}"}

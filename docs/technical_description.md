@@ -1435,7 +1435,12 @@ is `VERIFIER_MODEL` (falling back to `MODEL`) at `VERIFIER_MODEL_EFFORT`
 else: no diagnostic dump, no UI/history artifacts beyond
 the tool call and its result. Each review is its own conversation and
 carries a generated `syna-reviewer-...` session id, which OpenCode Go's
-required session header needs. The conversation snapshot arrives through
+required session header needs. The request runs with twice the normal
+read timeout (it is the session's largest single request) and rides the
+running turn's cancellation event, propagated next to the conversation
+provider: a Stop pressed during the review aborts the request at the
+transport-retry boundary and the tool reports the cancellation instead
+of a failure. The conversation snapshot arrives through
 a thread-local provider (`set_conversation_log_provider` /
 `current_conversation_log_provider`), propagated into tool worker
 threads by `parse.py` like the container binding; failures follow the

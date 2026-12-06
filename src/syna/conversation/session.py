@@ -18,7 +18,9 @@ from ..ask_utils import ReplyRejected, TurnCancelled, ask_question
 from ..capabilities.verification import (
     REVIEW_TOOL_NAME,
     pop_conversation_log_provider,
+    pop_turn_cancel_event,
     set_conversation_log_provider,
+    set_turn_cancel_event,
 )
 from ..config import (
     ALLEGRO_TIMEOUT_SCALE,
@@ -1808,6 +1810,7 @@ class AgentSession:
                 return
 
             set_conversation_log_provider(self._reviewer_log)
+            set_turn_cancel_event(self._cancel_event)
             try:
                 outcome = parse_and_execute_tools(
                     tool_calls,
@@ -1834,6 +1837,7 @@ class AgentSession:
                 return
             finally:
                 pop_conversation_log_provider()
+                pop_turn_cancel_event()
 
             if outcome.tool_cap_dropped:
                 self._drop_excess_tool_calls(response_msg, len(outcome.outputs))

@@ -91,12 +91,16 @@ def _capture_review_request(monkeypatch, reply="findings: none"):
         session_id=None,
         tools=None,
         tool_choice=None,
+        timeout_ms=None,
+        cancel_event=None,
     ):
         calls["model"] = model
         calls["messages"] = messages
         calls["effort"] = effort
         calls["tools"] = tools
         calls["session_id"] = session_id
+        calls["timeout_ms"] = timeout_ms
+        calls["cancel_event"] = cancel_event
         return {"content": reply}
 
     monkeypatch.setattr(verification, "ask_question", fake_ask_question)
@@ -220,6 +224,101 @@ def test_review_work_requires_a_conversation_provider(monkeypatch):
     verification.pop_conversation_log_provider()
     result = TOOL_REGISTRY["review_work"](summary="s")
     assert isinstance(result, dict) and "error" in result
+
+
+def test_review_work_doubles_the_request_timeout(monkeypatch):
+    """The verifier sends the session's largest request; it gets 2x the budget."""
+    calls = _capture_review_request(monkeypatch)
+    monkeypatch.setattr(verification, "load_request_timeout_ms", lambda: 200000)
+    monkeypatch.setattr(verification, "get_env", lambda: {"VERIFIER_MODEL": "r/x"})
+    _with_provider(
+        lambda: [{"role": "user", "content": "task"}],
+        lambda: TOOL_REGISTRY["review_work"](summary="s"),
+    )
+    assert calls["timeout_ms"] == 400000
+    assert calls["cancel_event"] is None, (
+        "outside a running turn there is no cancellation event to carry"
+    )
+
+
+def test_review_work_carries_the_turn_cancel_event(monkeypatch):
+    """The reviewer can abort at the transport-retry boundary on a Stop."""
+    import threading
+
+    calls = _capture_review_request(monkeypatch)
+    monkeypatch.setattr(verification, "get_env", lambda: {"VERIFIER_MODEL": "r/x"})
+    event = threading.Event()
+    verification.set_turn_cancel_event(event)
+    try:
+        _with_provider(
+            lambda: [{"role": "user", "content": "task"}],
+            lambda: TOOL_REGISTRY["review_work"](summary="s"),
+        )
+    finally:
+        verification.pop_turn_cancel_event()
+    assert calls["cancel_event"] is event
+
+
+def test_review_work_reports_a_cancelled_request(monkeypatch):
+    """A Stop during the review unwinds as a cancellation, not a failure."""
+    from syna.ask_utils import TurnCancelled
+
+    calls = _capture_review_request(monkeypatch)
+    monkeypatch.setattr(verification, "get_env", lambda: {"VERIFIER_MODEL": "r/x"})
+
+    def cancelled_request(*args, **kwargs):
+        raise TurnCancelled()
+
+    monkeypatch.setattr(verification, "ask_question", cancelled_request)
+    result = _with_provider(
+        lambda: [{"role": "user", "content": "task"}],
+        lambda: TOOL_REGISTRY["review_work"](summary="s"),
+    )
+    assert result == {"error": "The verification request was cancelled."}, result
+
+
+def test_tool_batch_carries_the_turn_cancel_event_to_tools(monkeypatch):
+    """The dispatcher propagates the turn's cancel event into the worker.
+
+    Thread-locals do not cross threads, so the batch dispatcher re-sets
+    both the reviewer's conversation provider and the turn's cancel
+    event on the worker thread; without the propagation the verifier
+    could never see a Stop pressed mid-review.
+    """
+    import threading
+
+    seen = {}
+
+    def probe_tool():
+        seen["provider"] = verification.current_conversation_log_provider()
+        seen["event"] = verification.current_turn_cancel_event()
+        return "ok"
+
+    monkeypatch.setitem(TOOL_REGISTRY, "probe_cancel_tool", probe_tool)
+
+    event = threading.Event()
+    verification.set_conversation_log_provider(lambda: [{"role": "user"}])
+    verification.set_turn_cancel_event(event)
+    try:
+        outcome = parse_and_execute_tools(
+            [
+                {
+                    "id": "call_1",
+                    "type": "function",
+                    "function": {"name": "probe_cancel_tool", "arguments": "{}"},
+                }
+            ],
+            echo_errors=False,
+        )
+    finally:
+        verification.pop_conversation_log_provider()
+        verification.pop_turn_cancel_event()
+    assert outcome.outputs[0]["status"] == "ok"
+    assert seen["provider"]() == [{"role": "user"}]
+    assert seen["event"] is event, "the turn cancel event must reach the worker"
+    assert verification.current_turn_cancel_event() is None, (
+        "the dispatcher thread's own state is popped after the batch"
+    )
 
 
 def test_review_work_without_model_falls_back_to_default(monkeypatch):
@@ -393,13 +492,18 @@ def test_run_turn_wires_the_reviewer_end_to_end(monkeypatch):
         session_id=None,
         tools=None,
         tool_choice=None,
+        timeout_ms=None,
+        cancel_event=None,
     ):
         reviewed["messages"] = messages
+        reviewed["timeout_ms"] = timeout_ms
+        reviewed["cancel_event"] = cancel_event
         return {"content": "review findings: none"}
 
     monkeypatch.setattr(verification, "ask_question", fake_ask_question)
     monkeypatch.setattr(parse_module, "permission_for", lambda tool_name: "allow")
     monkeypatch.setattr(session_module, "create_model_client", FakeClient)
+    monkeypatch.setattr(session_module, "load_request_timeout_ms", lambda: 200000)
     monkeypatch.setattr(verification, "get_env", lambda: {"MODEL": "agent/main"})
 
     session = AgentSession(session_id="review-e2e")
@@ -412,6 +516,13 @@ def test_run_turn_wires_the_reviewer_end_to_end(monkeypatch):
         ]
     )
     session.run_turn("do the task")
+
+    assert reviewed["timeout_ms"] == 400000, (
+        "the verifier's request carries twice the configured read timeout"
+    )
+    assert reviewed["cancel_event"] is session._cancel_event, (
+        "the verifier sees the running turn's cancellation event"
+    )
 
     new_messages = session.messages[2:]
     assert [m.get("role") for m in new_messages] == [
@@ -441,6 +552,10 @@ def main():
             test_review_work_omits_default_effort_off_openrouter,
             test_review_work_sends_explicit_effort_off_openrouter,
             test_review_work_requires_a_conversation_provider,
+            test_review_work_doubles_the_request_timeout,
+            test_review_work_carries_the_turn_cancel_event,
+            test_review_work_reports_a_cancelled_request,
+            test_tool_batch_carries_the_turn_cancel_event_to_tools,
             test_review_work_without_model_falls_back_to_default,
             test_review_work_rejects_invalid_effort,
             test_review_work_survives_reviewer_failure,
