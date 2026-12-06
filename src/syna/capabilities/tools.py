@@ -814,7 +814,7 @@ def process(action: str, args: dict):
     * `check`: `name` (string, required): the process name the spawn returned. Returns state, running time, and the last characters of stdout and stderr.
     * `kill`: `name` (string, required): the process name the spawn returned. Kills the process and blocks until it has ended (bounded: a SIGKILL follows the stop signal), so the response carries the final exit code; its output files are preserved.
 
-    Spawn only commands that will genuinely run for a long time or indefinitely: downloads, builds, training jobs, servers, sleeps, or anything expected to outlast the command timeout. For anything expected to finish within it, use `execute_command` instead: it returns the output in one step, while a spawn costs extra calls to check or wait for a result that is ready almost immediately.
+    Spawn only commands expected to outlast the command timeout; anything shorter is one `execute_command` call instead of a spawn plus check or wait.
     """
     args = args or {}
     if action == "spawn":
@@ -891,7 +891,7 @@ def _check_process(process_id: str) -> str:
 
 def subagent(action: str, args: dict):
     """
-    Delegate a task to a subagent. The spawn call returns immediately with a subagent name, while the task keeps running in the background. Spawning a subagent allows you to keep working while it performs its task, or wait for it by name using the `wait_for` tool. You will be notified with a message when a subagent you spawn finishes. Subagents share the same pod, only use them for parallel-safe tasks, and plan ahead to avoid race conditions. Limitations: Subagents cannot ask questions to the user, you must handle that yourself. By default at most 4 subagents run concurrently and nesting is capped at 3 levels; the configured `max_concurrent_subagents` and `max_subagent_depth` apply, and a spawn that would exceed either is rejected with the current numbers.
+    Delegate a task to a subagent. The spawn call returns immediately with a subagent name, while the task keeps running in the background. Spawning a subagent allows you to keep working while it performs its task, or wait for it by name using the `wait_for` tool. You will be notified with a message when a subagent you spawn finishes. Subagents share the same pod, only use them for parallel-safe tasks, and plan ahead to avoid race conditions. Limitations: Subagents cannot ask questions to the user, you must handle that yourself. By default at most 4 run concurrently and nesting is capped at 3 levels; exceeding either rejects the spawn.
 
     - `action` (string, required): must be either `spawn`, `check`, `message`, or `kill`.
     - `args` (object, required): the arguments for that action; see the list below.
