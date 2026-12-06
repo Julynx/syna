@@ -211,7 +211,7 @@ from the canonical constants in `config.py`.
 
 | Key                                 | Purpose                                                                                                                                                                                                                                                                       |
 | ----------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `timeout_ms`                        | Model request timeout.                                                                                                                                                                                                                                                        |
+| `timeout_ms`                        | Model request timeout (default 200000).                                                                                                                                                                                                                                       |
 | `retry`                             | Backoff strategy for model requests.                                                                                                                                                                                                                                          |
 | `max_command_output_chars`          | Character limit at which tool output is cut to its beginning and end (the system prompt's `{{OUTPUT_LIMIT}}`). The full output always remains available at the `saved_to` path.                                                                                               |
 | `tool_call_timeout_s`               | Per-tool-call deadline (default 60). At the deadline the harness asks the call to stop through its cancel event and waits `max_cancel_wait_s` for it to exit; a call that ignores the stop is detached with a hung-call notice. See `parse.py`.                                                                                                |
@@ -248,7 +248,7 @@ from the canonical constants in `config.py`.
 | `user_message_archive_min_chars`    | User message length at which the message is archived verbatim into the pod and annotated with its path (default 2000).                                                                                                                                                        |
 | `user_messages_dest`                | Pod directory holding the archived user messages (default `/user_messages`).                                                                                                                                                                                                  |
 | `verify_log_tail_chars`             | How many characters of the serialized conversation log the `review_work` reviewer receives (default 128000).                                                                                                                                                                  |
-| `config_version`                    | Internal migration marker (currently 2), written by the bundled defaults and by the one-time config migration. Never hand-edit; the migration treats a pre-versioning file's exact old default `anthropic_cache_ttl: "5m"` as stale (restores `"1h"`) and drops the retired `elide_min_chars` key, once. |
+| `config_version`                    | Internal migration marker (currently 3), written by the bundled defaults and by the one-time config migration. Never hand-edit; the migration treats a pre-versioning file's exact old default `anthropic_cache_ttl: "5m"` as stale (restores `"1h"`), drops the retired `elide_min_chars` key, and upgrades a seeded `timeout_ms: 120000` to the new 200000 default, once per version stamp. |
 | `enable_compaction`                 | Master switch for history compaction.                                                                                                                                                                                                                                         |
 | `checkpoints_enabled`               | Master switch for the web UI's rewind checkpoints (default `false`): when on, the workspace is snapshotted before each user message and the undo buttons appear; snapshots carry some per-message delay, hence the settings dialog's wording.                                 |
 | `auto_update`                       | Master switch for the launch-time self-update (default `true`): globally installed copies check PyPI on every launch and update automatically; `SYNA_NO_AUTO_UPDATE=1` overrides it. The mechanism lives in the `auto-self-update` dependency.                                 |
@@ -614,7 +614,14 @@ in four parts:
    config migration (the `config_version` marker) upgrades the exact
    stale default to `"1h"` on first run after upgrading; a user who
    deliberately wants 5m re-sets it afterwards and the migration never
-   touches it again. Every
+   touches it again. Version 3 applies the same stale-default treatment
+   to the model-request timeout: the requests are not streamed, so a
+   long final answer on a large prompt can legitimately exceed the old
+   120 s read timeout (a real run dead-ended on exactly that), and the
+   migration upgrades a seeded `timeout_ms: 120000` to 200000 on first
+   run after upgrading; an explicitly different value is a user choice
+   and survives. Each version's work runs only for files stamped below
+   it, so re-set values alongside a current stamp stay put. Every
    other model gets no field: it would
    be dead weight at best on automatic-caching providers, and a 400 on
    non-OpenRouter endpoints (the gate is endpoint- and model-scoped).
@@ -1049,7 +1056,12 @@ the loop, `ask_utils.py` sends the model requests, and
 - Compacts history when the context budget is still exceeded after
   output elision, retaining the system prompt, first
   real user message, the compaction summary, and the trailing atomic tool
-  group. The first real user message is also included in the summarizer's
+  group. The summarizer request runs at reasoning effort "low" (it
+  writes one summary, not a chain of tool calls; endpoints without an
+  effort field keep it unset) and with twice the normal read timeout,
+  because its transcript is the largest request in the session and its
+  failure ("continuing with full history") leaves the session over
+  budget. The first real user message is also included in the summarizer's
   transcript as a labeled `[pinned user request]` block, so the summary
   reflects the user's actual request; the summary notice states which parts
   were kept verbatim. `compact_now()` is the manual trigger behind the
@@ -1126,7 +1138,7 @@ the loop, `ask_utils.py` sends the model requests, and
 
 Shared helpers: `show_welcome()` banner and `ask_question(client, model,
 messages, delay, effort, dump_path, response_format, accept_reply,
-session_id, tools, tool_choice, usage_callback)`: sends model requests with configurable delay,
+session_id, tools, tool_choice, usage_callback, timeout_ms)`: sends model requests with configurable delay,
 request dumps, and native `tools` and `tool_choice` parameters. Every request
 carries `max_tokens` from the `max_output_tokens` config value (default
 16384), so reasoning models cannot starve the visible reply of the
@@ -1138,6 +1150,14 @@ agree on the reason nor reliably report one for truncated tool-call
 batches) is marked with an internal
 `_capped` flag so the session can warn the model explicitly; the
 request-message allowlist keeps the flag off the wire.
+Network-class transport failures on the request itself (`httpx.TransportError`:
+a provider stall, a dropped connection; the requests are not streamed,
+so a response that needs longer than the read timeout looks identical
+to a dead connection) are retried twice with 5 s and 15 s pauses, and
+other failures propagate unchanged; on OpenRouter, rate limiting and
+server errors answer with status codes the SDK's own retry already
+handles. The optional `timeout_ms` override replaces the client's
+configured read timeout for one request.
 When a `session_id` is given, the request-body routing fields
 are chosen per endpoint family by `sticky_routing_fields` (session_id on
 OpenRouter, prompt_cache_key on OpenAI, nothing on other custom
