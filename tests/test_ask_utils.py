@@ -1,8 +1,9 @@
 """Offline tests for ask_utils reply bookkeeping and the wire payload.
 
-Covers the `_capped` marker (replies cut off by the output-token limit)
-and the request-side message allowlist that keeps harness bookkeeping
-off the wire.
+Covers the `_capped` marker (replies cut off by the output-token limit),
+the request-side message allowlist that keeps harness bookkeeping off
+the wire, the transport-error retry, and the per-request timeout
+override.
 """
 
 import sys
@@ -11,6 +12,8 @@ from pathlib import Path
 from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
+
+import httpx
 
 from _runner import run_suite
 
@@ -148,6 +151,120 @@ def test_usage_callback_reports_none_without_cost_field(monkeypatch):
     assert received == [(100, 0, None)], received
 
 
+def _flaky_client(failures, error):
+    """A fake client that raises `error` for the first `failures` sends."""
+
+    class FakeChat:
+        def __init__(self):
+            self.sends = 0
+
+        def send(self, **request):
+            self.sends += 1
+            if self.sends <= failures:
+                raise error
+            message = SimpleNamespace(content="done", refusal=None, tool_calls=None)
+            choice = SimpleNamespace(finish_reason="stop", message=message)
+            return SimpleNamespace(choices=[choice], usage=None)
+
+    chat = FakeChat()
+    return SimpleNamespace(chat=chat), chat
+
+
+def _ask_flaky(monkeypatch, client):
+    monkeypatch.setattr(ask_utils, "load_config", lambda: {"max_output_tokens": 100})
+    pauses = []
+    monkeypatch.setattr(ask_utils.time, "sleep", lambda seconds: pauses.append(seconds))
+    return pauses
+
+
+def test_transport_error_is_retried_and_then_succeeds(monkeypatch):
+    """A stalled provider request is re-sent with the documented pauses."""
+    client, chat = _flaky_client(2, httpx.ReadTimeout("The read operation timed out"))
+    pauses = _ask_flaky(monkeypatch, client)
+    reply = ask_utils.ask_question(
+        client,
+        "test/model",
+        [{"role": "user", "content": "hi"}],
+        delay=0,
+    )
+    assert chat.sends == 3, "two retries after the initial stalled request"
+    assert pauses == [0, *ask_utils.REQUEST_RETRY_DELAYS_S], (
+        "the attempt delay's sleep(0) precedes the two retry pauses"
+    )
+    assert reply["content"] == "done"
+
+
+def test_transport_error_exhausts_retries_and_raises(monkeypatch):
+    """After the last retry the transport error reaches the caller."""
+    client, chat = _flaky_client(99, httpx.ReadTimeout("The read operation timed out"))
+    _ask_flaky(monkeypatch, client)
+    try:
+        ask_utils.ask_question(
+            client,
+            "test/model",
+            [{"role": "user", "content": "hi"}],
+            delay=0,
+        )
+    except httpx.ReadTimeout:
+        pass
+    else:
+        raise AssertionError("the transport error must propagate after retries")
+    assert chat.sends == ask_utils.REQUEST_RETRIES + 1
+
+
+def test_non_transport_errors_are_not_retried(monkeypatch):
+    """A server-side refusal-style failure is not retried at this layer."""
+    client, chat = _flaky_client(99, RuntimeError("bad request"))
+    _ask_flaky(monkeypatch, client)
+    try:
+        ask_utils.ask_question(
+            client,
+            "test/model",
+            [{"role": "user", "content": "hi"}],
+            delay=0,
+        )
+    except RuntimeError:
+        pass
+    else:
+        raise AssertionError("the non-transport error must propagate")
+    assert chat.sends == 1, "non-transport errors must not burn retries"
+
+
+def test_timeout_ms_rides_the_request(monkeypatch):
+    """The per-request timeout override reaches the chat client."""
+
+    class FakeChat:
+        def __init__(self):
+            self.seen = []
+
+        def send(self, **request):
+            self.seen.append(request)
+            message = SimpleNamespace(content="done", refusal=None, tool_calls=None)
+            choice = SimpleNamespace(finish_reason="stop", message=message)
+            return SimpleNamespace(choices=[choice], usage=None)
+
+    chat = FakeChat()
+    client = SimpleNamespace(chat=chat)
+    monkeypatch.setattr(ask_utils, "load_config", lambda: {"max_output_tokens": 100})
+    ask_utils.ask_question(
+        client,
+        "test/model",
+        [{"role": "user", "content": "hi"}],
+        delay=0,
+        timeout_ms=240000,
+    )
+    assert chat.seen[0]["timeout_ms"] == 240000
+    ask_utils.ask_question(
+        client,
+        "test/model",
+        [{"role": "user", "content": "hi"}],
+        delay=0,
+    )
+    assert "timeout_ms" not in chat.seen[1], (
+        "without an override the client's configured timeout applies"
+    )
+
+
 def main():
     """Run every ask_utils test and report a summary."""
     run_suite(
@@ -160,6 +277,10 @@ def main():
             test_usage_callback_receives_tokens_and_cost,
             test_usage_callback_reports_none_for_unset_cost,
             test_usage_callback_reports_none_without_cost_field,
+            test_transport_error_is_retried_and_then_succeeds,
+            test_transport_error_exhausts_retries_and_raises,
+            test_non_transport_errors_are_not_retried,
+            test_timeout_ms_rides_the_request,
         ]
     )
 

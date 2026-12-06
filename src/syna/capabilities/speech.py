@@ -21,6 +21,7 @@ import httpx
 
 from ..config import (
     DEFAULT_CONTINUOUS_CONVERSATION,
+    DEFAULT_REQUEST_TIMEOUT_MS,
     DEFAULT_STT_MODEL,
     DEFAULT_TTS_MODEL,
     DEFAULT_TTS_VOICE,
@@ -169,7 +170,7 @@ def _post_to_openrouter(endpoint: str, payload: dict) -> httpx.Response:
     api_key = get_env().get("OPENROUTER_API_KEY")
     if not api_key:
         raise SpeechError("OPENROUTER_API_KEY is not set in the .env file.")
-    timeout_s = load_config().get("timeout_ms", 120000) / 1000
+    timeout_s = load_config().get("timeout_ms", DEFAULT_REQUEST_TIMEOUT_MS) / 1000
     try:
         response = httpx.post(
             endpoint,

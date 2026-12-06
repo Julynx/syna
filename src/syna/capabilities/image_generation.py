@@ -17,6 +17,7 @@ import httpx
 from ..config import (
     DEFAULT_IMAGE_GENERATION_ENABLED,
     DEFAULT_IMAGE_MODEL,
+    DEFAULT_REQUEST_TIMEOUT_MS,
     get_env,
     get_logger,
     load_config,
@@ -91,7 +92,7 @@ def generate_image(prompt: str, settings: ImageSettings) -> GeneratedImage:
     api_key = get_env().get("OPENROUTER_API_KEY")
     if not api_key:
         raise ImageGenerationError("OPENROUTER_API_KEY is not set in the .env file.")
-    timeout_s = load_config().get("timeout_ms", 120000) / 1000
+    timeout_s = load_config().get("timeout_ms", DEFAULT_REQUEST_TIMEOUT_MS) / 1000
     try:
         response = httpx.post(
             IMAGE_ENDPOINT,

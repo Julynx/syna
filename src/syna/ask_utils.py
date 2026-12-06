@@ -7,6 +7,8 @@ import traceback
 from collections.abc import Callable
 from pathlib import Path
 
+import httpx
+
 from .config import (
     get_env,
     get_logger,
@@ -20,6 +22,17 @@ from .protocol.images import redact_image_data
 
 EMPTY_RESPONSE_MAX_ATTEMPTS = 3
 DEFAULT_MAX_OUTPUT_TOKENS = 16384
+
+# Retries for network-class transport failures on the model request
+# itself (provider stall, dropped connection). The requests are not
+# streamed, so nothing arrives until the provider has generated the
+# whole response; a response that simply takes longer than the read
+# timeout looks identical to a dead connection and today kills the
+# turn. Two retries with a growing pause cover the transient case;
+# provider rate limiting and server errors answer with status codes
+# the SDK's own retry already handles and stay out of this path.
+REQUEST_RETRIES = 2
+REQUEST_RETRY_DELAYS_S = (5, 15)
 
 # Message keys the chat API understands. Message dicts also carry
 # harness bookkeeping (image_tokens and image_path on inspect_image
@@ -181,6 +194,33 @@ def _log_response_meta(logger, response, attempt: int) -> None:
     logger.info("Model response meta: %s", ", ".join(parts))
 
 
+def _send_with_retries(client, request, headers, timeout_ms, logger):
+    """Send one chat request, retrying network-class transport failures.
+
+    Two retries with a growing pause; the final transport error is
+    re-raised for the caller's normal error handling. Retries the
+    request as-is: the wire copy in `request` is unchanged between
+    attempts, and usage accounting only sees attempts that returned.
+    """
+    for retry in range(REQUEST_RETRIES + 1):
+        try:
+            if timeout_ms is not None:
+                return client.chat.send(
+                    **request, http_headers=headers or None, timeout_ms=timeout_ms
+                )
+            return client.chat.send(**request, http_headers=headers or None)
+        except httpx.TransportError as exc:
+            if retry == REQUEST_RETRIES:
+                raise
+            pause = REQUEST_RETRY_DELAYS_S[retry]
+            logger.warning(
+                "Model request hit a transport error (%s); retrying in %ds",
+                exc,
+                pause,
+            )
+            time.sleep(pause)
+
+
 def ask_question(
     client,
     model,
@@ -194,6 +234,7 @@ def ask_question(
     tools: list[dict] | None = None,
     tool_choice: str | dict | None = None,
     usage_callback: Callable[[int | None, int | None], None] | None = None,
+    timeout_ms: int | None = None,
 ) -> dict:
     """Send conversation messages to the model and record its response.
 
@@ -220,6 +261,8 @@ def ask_question(
             cached_tokens, cost) of every response, including retried
             attempts, for session-level usage accounting. Cost is None
             when the endpoint does not report one.
+        timeout_ms: Optional per-request timeout override in
+            milliseconds. None uses the client's configured timeout.
 
     Returns:
         The assistant message dictionary appended to history.
@@ -247,7 +290,7 @@ def ask_question(
             request.update(cache_control_fields(model))
             headers = opencode_session_headers(session_id)
             _write_dump(dump_path, request)
-            response = client.chat.send(**request, http_headers=headers or None)
+            response = _send_with_retries(client, request, headers, timeout_ms, logger)
             _log_response_meta(logger, response, attempt)
             if usage_callback is not None:
                 usage = getattr(response, "usage", None)

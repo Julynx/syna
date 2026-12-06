@@ -728,6 +728,51 @@ def test_config_migration_survives_a_failing_write(monkeypatch):
         config_module.load_config.cache_clear()
 
 
+def test_config_migration_bumps_the_stale_model_request_timeout():
+    """A v2-stamped file with the old 120 s timeout reaches the 200 s default.
+
+    The 120 s read timeout dead-ended a real turn whose non-streaming
+    response legitimately needed longer, so v3 treats a seeded 120000 as
+    stale the same way v2 treated the seeded 5 m TTL. A different value
+    is a deliberate user choice and survives.
+    """
+    import syna.config as config_module
+
+    home_override = tempfile.mkdtemp(prefix="syna-migrate-v3-")
+    config_path = Path(home_override) / "config.json"
+    stale = {"config_version": 2, "timeout_ms": 120000}
+    config_path.write_text(json.dumps(stale), encoding="utf-8")
+    previous = os.environ.get("SYNA_HOME")
+    os.environ["SYNA_HOME"] = home_override
+    paths.get_data_home.cache_clear()
+    config_module.load_config.cache_clear()
+    try:
+        merged = config_module.load_config()
+        assert merged["timeout_ms"] == config_module.DEFAULT_REQUEST_TIMEOUT_MS, (
+            "the stale 120000 must not mask the new 200000 default"
+        )
+        on_disk = json.loads(config_path.read_text(encoding="utf-8"))
+        assert on_disk["timeout_ms"] == config_module.DEFAULT_REQUEST_TIMEOUT_MS, (
+            "persisted, not just merged"
+        )
+        assert on_disk["config_version"] == config_module.CONFIG_VERSION
+
+        chosen = {"config_version": 2, "timeout_ms": 300000}
+        config_path.write_text(json.dumps(chosen), encoding="utf-8")
+        config_module.load_config.cache_clear()
+        merged = config_module.load_config()
+        assert merged["timeout_ms"] == 300000, (
+            "a user's explicit non-default timeout is a choice, not a stale seed"
+        )
+    finally:
+        if previous is None:
+            os.environ.pop("SYNA_HOME", None)
+        else:
+            os.environ["SYNA_HOME"] = previous
+        paths.get_data_home.cache_clear()
+        config_module.load_config.cache_clear()
+
+
 def test_config_migration_upgrades_a_pre_ttl_file():
     """A config predating the TTL key just gets the stamp and the default."""
     import syna.config as config_module
@@ -793,7 +838,7 @@ def test_config_migration_notice_reaches_the_syna_log(monkeypatch):
         )
         config_module.get_logger()
         assert any(
-            "Migrated config.json to version 2" in message
+            f"Migrated config.json to version {config_module.CONFIG_VERSION}" in message
             and "anthropic_cache_ttl 5m -> 1h" in message
             for message in capture.records
         ), capture.records

@@ -22,6 +22,13 @@ LOG_BACKUP_COUNT = 2
 
 DEFAULT_COMMAND_TIMEOUT_S = 50
 DEFAULT_TOOL_CALL_TIMEOUT_S = 60
+# The model-request timeout in milliseconds (httpx read timeout). The
+# requests are not streamed, so nothing reaches the client until the
+# provider has generated the whole response: a long final answer on a
+# large prompt can legitimately exceed 120 s, which surfaced as a
+# dead-ending ReadTimeout on a real run. 200 s leaves headroom above
+# the slowest observed legitimate responses.
+DEFAULT_REQUEST_TIMEOUT_MS = 200000
 # Per-reply tool-call cap: beyond it nothing in the reply executes.
 # Legitimate batches are small; a reply past the cap is almost always a
 # degeneration loop, and a full one burns the whole output budget.
@@ -256,7 +263,7 @@ def load_config() -> dict[str, Any]:
 # versions. The bundled config.json ships the current value, so fresh
 # seeds never migrate; existing files get the stamp the first time the
 # migration runs.
-CONFIG_VERSION = 2
+CONFIG_VERSION = 3
 
 
 def _migrate_config(
@@ -268,13 +275,21 @@ def _migrate_config(
     installs through the merge alone: a seeded `"anthropic_cache_ttl":
     "5m"` wins over the bundled `"1h"` forever, and nothing distinguishes
     a deliberate user choice from the stale seeded default. The
-    migration therefore treats the exact old default as stale, restores
-    the new default, drops the retired `elide_min_chars` key, and stamps
-    `config_version` so the work runs once. The corrected file is
-    persisted when possible; a read-only data home still gets the
-    corrected values for this process, and the migration retries next
-    launch. Users who deliberately want the old behavior re-set it in
-    config.json after upgrading.
+    migration therefore treats the exact old default as stale and drops
+    the retired `elide_min_chars` key.
+
+    Version 3 raises the model-request timeout from the old 120 s default
+    to 200 s: a non-streaming response on a large prompt can legitimately
+    take longer than 120 s to arrive, so a seeded 120000 wins over the
+    bundled 200000 the same way the stale TTL did.
+
+    Each version's work runs only for files stamped below it, so an
+    explicit value written alongside a current stamp is a user choice,
+    not a stale seed. The corrected file is persisted when possible; a
+    read-only data home still gets the corrected values for this
+    process, and the migration retries next launch. Users who
+    deliberately want the old behavior re-set it in config.json after
+    upgrading.
     """
     try:
         version = int(user_config.get("config_version", 0))
@@ -282,13 +297,17 @@ def _migrate_config(
         version = 0
     if version >= CONFIG_VERSION:
         return merged
-    stale_ttl = user_config.get("anthropic_cache_ttl") == "5m"
-    retired_min_chars = "elide_min_chars" in user_config
+    stale_ttl = version < 2 and user_config.get("anthropic_cache_ttl") == "5m"
+    retired_min_chars = version < 2 and "elide_min_chars" in user_config
+    stale_timeout = version < 3 and user_config.get("timeout_ms") == 120000
     updated = dict(user_config)
     updated["config_version"] = CONFIG_VERSION
     if stale_ttl:
         updated["anthropic_cache_ttl"] = DEFAULT_ANTHROPIC_CACHE_TTL
         merged["anthropic_cache_ttl"] = DEFAULT_ANTHROPIC_CACHE_TTL
+    if stale_timeout:
+        updated["timeout_ms"] = DEFAULT_REQUEST_TIMEOUT_MS
+        merged["timeout_ms"] = DEFAULT_REQUEST_TIMEOUT_MS
     if retired_min_chars:
         del updated["elide_min_chars"]
     try:
@@ -299,14 +318,14 @@ def _migrate_config(
         global _pending_migration_notice
         _pending_migration_notice = (
             f"Migrated config.json to version {CONFIG_VERSION}"
-            + _migration_change_summary(stale_ttl, retired_min_chars)
+            + _migration_change_summary(stale_ttl, retired_min_chars, stale_timeout)
         )
     except OSError:
         global _migration_persist_failed
         _migration_persist_failed = True
         _pending_migration_notice = (
             f"Migrated config.json to version {CONFIG_VERSION}"
-            + _migration_change_summary(stale_ttl, retired_min_chars)
+            + _migration_change_summary(stale_ttl, retired_min_chars, stale_timeout)
             + " (in memory only; the file could not be updated)"
         )
         logging.getLogger(__name__).warning(
@@ -331,13 +350,17 @@ _pending_migration_notice: str | None = None
 _migration_persist_failed = False
 
 
-def _migration_change_summary(stale_ttl: bool, retired_min_chars: bool) -> str:
-    """The parenthesized description of what a migration v2 changed."""
+def _migration_change_summary(
+    stale_ttl: bool, retired_min_chars: bool, stale_timeout: bool = False
+) -> str:
+    """The parenthesized description of what a config migration changed."""
     changes = []
     if stale_ttl:
         changes.append("anthropic_cache_ttl 5m -> 1h")
     if retired_min_chars:
         changes.append("dropped elide_min_chars")
+    if stale_timeout:
+        changes.append(f"timeout_ms 120000 -> {DEFAULT_REQUEST_TIMEOUT_MS}")
     return f" ({'; '.join(changes)})" if changes else ""
 
 
