@@ -2543,7 +2543,7 @@ function bgListCard(row, kind) {
   chip.className =
     "bglist-card-state" + (row.state === "running" ? " running" : "");
   chip.textContent =
-    bgListStateLabel(kind, row) + " · " + bgRuntimeLabel(row.started);
+    bgListStateLabel(kind, row) + " · " + bgRuntimeLabel(row.started, row.runtime_s);
   card.append(icon, main, chip);
   card.addEventListener("click", () => {
     closeBackgroundListModal();

@@ -1589,6 +1589,11 @@ def background_list(client_id: str):
                 "name": proc.id,
                 "state": proc.state,
                 "started": proc.started,
+                "runtime_s": (
+                    None
+                    if proc.state == "running"
+                    else processes._ended_runtime_s(proc)
+                ),
                 "command": proc.command,
                 "exit_code": proc.exit_code,
             }
@@ -1599,6 +1604,9 @@ def background_list(client_id: str):
                 "name": sub.id,
                 "state": sub.state,
                 "started": sub.started,
+                "runtime_s": (
+                    None if sub.state == "running" else processes._ended_runtime_s(sub)
+                ),
                 "goal": sub.goal,
                 "level": sub.level,
                 "end_reason": sub.end_reason,

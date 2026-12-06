@@ -181,6 +181,27 @@ test("runtime labels format compact durations", () => {
   );
 });
 
+test("finished work shows its runtime, not time since spawn", () => {
+  const now = Date.now() / 1000;
+  assert.strictEqual(
+    bgRuntimeLabel(now - 75, 45),
+    "45s",
+    "runtime_s overrides the elapsed-since-spawn fallback",
+  );
+  assert.strictEqual(
+    bgRuntimeLabel(now - 7200, 45),
+    "45s",
+    "a long-ago-spawned, short-lived row still shows the true runtime",
+  );
+  assert.strictEqual(bgRuntimeLabel(now - 3600, 3540), "59m");
+  assert.strictEqual(bgRuntimeLabel(now - 7200, 3660), "1h01m");
+  assert.strictEqual(
+    bgRuntimeLabel(now - 90, -3),
+    "0s",
+    "a nonsensical runtime clamps to zero",
+  );
+});
+
 test("dispatch call labels name the action and the work", () => {
   assert.strictEqual(
     bgCallLabel("process", "spawn", "ticker"),
@@ -205,6 +226,10 @@ test("dispatch call labels name the action and the work", () => {
   assert.strictEqual(
     bgCallLabel("subagent", "kill", "filedemo"),
     'Killed subagent "filedemo"',
+  );
+  assert.strictEqual(
+    bgCallLabel("subagent", "message", "filedemo"),
+    'Messaged subagent "filedemo"',
   );
 });
 

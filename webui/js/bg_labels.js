@@ -65,9 +65,17 @@ function bgListStateLabel(kind, row) {
 }
 
 /* Compact elapsed time for the list cards: live runtime for running
-   work, total runtime for finished work. */
-function bgRuntimeLabel(started) {
-  const seconds = Math.max(0, Math.round(Date.now() / 1000 - started));
+   work (Date.now minus started), total runtime for finished work (the
+   server-computed runtime_s, which uses pod stamps where available so
+   host/pod clock skew cannot stretch it). One quantity, both states:
+   how long the work has run or ran. */
+function bgRuntimeLabel(started, runtimeS) {
+  const seconds = Math.max(
+    0,
+    Math.round(
+      typeof runtimeS === "number" ? runtimeS : Date.now() / 1000 - started,
+    ),
+  );
   if (seconds < 60) return seconds + "s";
   const minutes = Math.floor(seconds / 60);
   if (minutes < 60) return minutes + "m";
@@ -88,6 +96,7 @@ function bgCallLabel(kind, action, name) {
     subagent: {
       spawn: "Spawned subagent",
       check: "Checked subagent",
+      message: "Messaged subagent",
       kill: "Killed subagent",
     },
   };
