@@ -1471,7 +1471,14 @@ class AgentSession:
             }
 
     def notify_file_upload(self, file_name: str, file_path: str):
-        """Record a user file upload in the conversation history."""
+        """Record a user file upload in the conversation history.
+
+        A repeat announcement is suppressed when the history tail
+        already carries the identical notice: the client can deliver
+        one upload twice (observed: two notices 20 s apart for a single
+        file), and the duplicate only spends the model's attention on
+        nothing new.
+        """
         logger = get_logger()
         location = "on the host at" if is_unleashed() else "in the pod at"
         notice = (
@@ -1482,6 +1489,9 @@ class AgentSession:
             "role": "user",
             "content": wrap_channel("HARNESS_NOTICE", harness_notice(notice)),
         }
+        if self.messages and self.messages[-1] == msg:
+            logger.info("Suppressing a duplicate upload notice for '%s'.", file_name)
+            return
         self.messages.append(msg)
         logger.info(str(msg))
 

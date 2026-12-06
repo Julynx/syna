@@ -584,16 +584,20 @@ class SessionRecord:
             while self.inbox and self.inbox[0].get("bg_id"):
                 items.append(self.inbox.popleft())
         bodies = []
+        dropped = []
         for entry in items:
             if self._notice_is_stale(entry):
-                logger.info(
-                    "Dropping the completion notice for '%s': the model"
-                    " already collected its outcome.",
-                    entry.get("bg_id"),
-                )
+                dropped.append(str(entry.get("bg_id")))
                 continue
             unwrapped = unwrap_channel(entry.get("content") or "")
             bodies.append(unwrapped[1] if unwrapped else entry.get("content", ""))
+        if dropped:
+            logger.info(
+                "Dropping %d completion notices whose outcomes the model"
+                " already collected: %s.",
+                len(dropped),
+                ", ".join(dropped),
+            )
         if not bodies:
             return None
         first["content"] = wrap_channel("HARNESS_NOTICE", "\n\n".join(bodies))

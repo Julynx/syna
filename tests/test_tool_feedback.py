@@ -268,6 +268,13 @@ def test_session_sentinel_channel_wrapping():
     assert is_channel_message(upload_msg, "HARNESS_NOTICE")
     assert "test.txt" in upload_msg
 
+    duplicate_count = len(session.messages)
+    session.notify_file_upload("test.txt", "/tmp/test.txt")
+    assert len(session.messages) == duplicate_count, (
+        "a repeat upload notice for the same file is suppressed when the"
+        " history tail already carries it"
+    )
+
     session.client = FakeChat([REPLY_VALID, REPLY_FINAL])
     session.run_turn("probe")
     tool_msg = next(
