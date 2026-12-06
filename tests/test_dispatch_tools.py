@@ -150,11 +150,15 @@ def test_subagent_rejects_invalid_runtime_caps(monkeypatch):
 
 
 def test_unknown_action_errors_name_the_action():
+    available_actions = {
+        "process": "check, kill, spawn",
+        "subagent": "spawn, check, message, kill",
+    }
     for tool_name, tool in (("process", tools.process), ("subagent", tools.subagent)):
         result = tool("pause", {})
         assert result == (
             f"ERROR: unknown {tool_name} action 'pause'. Available"
-            " actions: check, kill, spawn"
+            f" actions: {available_actions[tool_name]}"
         ), result
     print("PASS unknown actions are reported as actions")
 
@@ -181,6 +185,30 @@ def test_tool_schemas_declare_action_and_document_the_cap():
     print("PASS tool schemas declare action and document max_runtime_s")
 
 
+def test_subagent_message_forwards_the_text(monkeypatch):
+    captured = _captured(monkeypatch, "message_subagent", "queued report")
+    result = tools.subagent("message", {"name": "sa", "message": "wrap up"})
+    assert result == "queued report"
+    assert captured["args"] == ("sa", "wrap up")
+    assert captured["kwargs"] == {}
+    print("PASS subagent message forwards name and message")
+
+
+def test_subagent_message_rejects_missing_arguments(monkeypatch):
+    _captured(monkeypatch, "message_subagent", "unused")
+    for args, needle in (
+        ({}, "'name'"),
+        ({"name": "sa"}, "'message'"),
+        ({"name": "sa", "message": "   "}, "'message'"),
+        ({"name": "", "message": "hi"}, "'name'"),
+        ({"name": "sa", "message": 5}, "'message'"),
+    ):
+        result = tools.subagent("message", args)
+        assert result.startswith("ERROR: subagent message"), (args, result)
+        assert needle in result
+    print("PASS subagent message validates name and message")
+
+
 def main():
     run_suite(
         [
@@ -190,6 +218,8 @@ def main():
             test_process_accepts_integral_float_cap,
             test_subagent_spawn_passes_name_and_runtime_cap,
             test_subagent_rejects_invalid_runtime_caps,
+            test_subagent_message_forwards_the_text,
+            test_subagent_message_rejects_missing_arguments,
             test_unknown_action_errors_name_the_action,
             test_tool_schemas_declare_action_and_document_the_cap,
             test_dispatch_propagates_the_parent_record,

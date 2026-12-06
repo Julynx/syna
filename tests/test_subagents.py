@@ -18,10 +18,12 @@ from syna.capabilities.subagents import (
     _compact_event,
     _dump_messages_tail,
     _finalize_subagent,
+    _injection_filter,
     _last_assistant_content,
     _on_subagent_event,
     check_subagent,
     kill_subagent,
+    message_subagent,
     spawn_subagent,
     subagent_completion_notice,
     subagent_header,
@@ -51,6 +53,7 @@ class FakeSession:
         self.cancelled = 0
         self.closed = False
         self.turn_text = None
+        self.queued: list = []
 
     def run_turn(self, text):
         self.turn_text = text
@@ -61,6 +64,14 @@ class FakeSession:
     def cancel(self, reason: str = "user interrupt"):
         self.cancelled += 1
         self.cancel_reasons = getattr(self, "cancel_reasons", []) + [reason]
+
+    def queue_injection(self, item):
+        self.queued.append(item)
+
+    def take_injections(self):
+        items = self.queued
+        self.queued = []
+        return items
 
     def close(self):
         self.closed = True
@@ -594,7 +605,10 @@ def test_emit_injected_notice_adds_a_viewer_event():
         {"type": "injected_notice", "bg_id": "p1", "content": "Process 'p1' finished."}
     )
     assert compact == {"kind": "notice", "text": "Process 'p1' finished."}
-    assert _compact_event({"type": "user_message", "content": "hello"}) is None
+    assert _compact_event({"type": "user_message", "content": "hello"}) == {
+        "kind": "notice",
+        "text": "hello",
+    }
 
 
 def test_check_reports_paths_and_state(monkeypatch):
@@ -672,6 +686,428 @@ def test_allegro_is_inherited(monkeypatch):
     assert allegros == [True]
 
 
+def test_message_to_unknown_id():
+    report = message_subagent(
+        "nope", "hi", registry=fresh_registry(), container=FakeContainer()
+    )
+    assert report.startswith("ERROR:") and "per-session" in report
+
+
+def test_message_to_ended_subagent_is_refused():
+    registry = fresh_registry()
+    record = SubagentRecord(id="sa", goal="g", level=2)
+    record.state = "finished"
+    record.end_reason = "response"
+    record.response = "the answer"
+    record.dump_host_path = None
+    record.session = FakeSession(record)
+    registry.subagents["sa"] = record
+    report = message_subagent(
+        "sa", "hi", registry=registry, container=FakeContainer()
+    )
+    assert report.startswith("ERROR:"), report
+    assert "no longer running" in report
+    assert "finished with a response" in report
+    assert record.session.queued == []
+
+
+def test_message_to_stop_pending_subagent_is_refused():
+    registry = fresh_registry()
+    record = SubagentRecord(id="sa", goal="g", level=2, runtime_cap_s=60)
+    record.kill_requested.set()
+    record.session = FakeSession(record)
+    registry.subagents["sa"] = record
+    report = message_subagent(
+        "sa", "hi", registry=registry, container=FakeContainer()
+    )
+    assert report.startswith("ERROR:"), report
+    assert "stop already requested" in report
+    assert record.session.queued == []
+
+
+def test_message_queues_the_raw_text():
+    """The message reaches the session as written, with no framing."""
+    registry = fresh_registry()
+    record = SubagentRecord(id="sa", goal="g", level=2, runtime_cap_s=60)
+    record.session = FakeSession(record)
+    registry.subagents["sa"] = record
+    report = message_subagent(
+        "sa", "wrap up now and report", registry=registry, container=FakeContainer()
+    )
+    assert report.startswith("Subagent 'sa': message queued"), report
+    assert "60s cap" in report
+    assert len(record.session.queued) == 1
+    sent = record.session.queued[0]
+    assert sent["content"] == "wrap up now and report"
+    assert sent["kind"] == "message" and sent["id"]
+
+
+def test_message_caps_an_oversized_text():
+    registry = fresh_registry()
+    record = SubagentRecord(id="sa", goal="g", level=2, runtime_cap_s=60)
+    record.session = FakeSession(record)
+    registry.subagents["sa"] = record
+    long_text = "x" * (subagents.STREAM_CAP_CHARS + 500)
+    message_subagent("sa", long_text, registry=registry, container=FakeContainer())
+    sent = record.session.queued[0]
+    marker = " ...[truncated]"
+    assert len(sent["content"]) == subagents.STREAM_CAP_CHARS + len(marker)
+    assert sent["content"].endswith(marker)
+
+
+def test_message_before_the_session_starts(monkeypatch):
+    """A message racing the session build is refused, not queued blind."""
+    registry = fresh_registry()
+    container = FakeContainer()
+    monkeypatch.setattr(subagents, "get_container", lambda: container)
+    monkeypatch.setattr(subagents, "register_container", lambda c: None)
+    monkeypatch.setattr(subagents, "unregister_container", lambda: None)
+    monkeypatch.setattr(subagents, "load_subagent_max_runtime_s", lambda: 60)
+    monkeypatch.setattr(subagents, "load_max_subagent_depth", lambda: 3)
+    gate = threading.Event()
+
+    def factory(record, reg):
+        gate.wait(2)
+        return FakeSession(record)
+
+    result = spawn_subagent(
+        "x", registry=registry, container=container, session_factory=factory
+    )
+    record = registry.subagents[result["name"]]
+    try:
+        report = message_subagent(
+            record.id, "hi", registry=registry, container=container
+        )
+        assert report.startswith("ERROR:"), report
+        assert "not started its session yet" in report
+    finally:
+        gate.set()
+        for _ in range(400):
+            if record.state != "running" and any(
+                e.get("kind") == "done" for e in record.events
+            ):
+                break
+            time.sleep(0.005)
+
+
+def test_message_after_settle_is_refused(monkeypatch):
+    """A message call after the record settled is refused, not queued.
+
+    The runner flips `record.state` under the registry lock, the same
+    lock the message call holds for its gating, so a post-settle call
+    observes the ended state instead of queueing into a turn that has
+    stopped reading injections.
+    """
+    registry = fresh_registry()
+    record, _created, container = spawn_with_fake_session(monkeypatch, registry)
+    assert record.state != "running"
+    report = message_subagent(
+        record.id, "hi", registry=registry, container=container
+    )
+    assert report.startswith("ERROR:"), report
+    assert "no longer running" in report
+
+
+def test_runner_failure_still_settles_and_refuses_messages(monkeypatch):
+    """The runner-failure path settles under the lock like every other.
+
+    Its state flip used to run unlocked, so a concurrent message call
+    could observe `running` for a turn that had already died; a
+    failing session factory now settles the record with the same
+    locking discipline and a message call is refused.
+    """
+    registry = fresh_registry()
+    container = FakeContainer()
+    monkeypatch.setattr(subagents, "get_container", lambda: container)
+    monkeypatch.setattr(subagents, "register_container", lambda c: None)
+    monkeypatch.setattr(subagents, "unregister_container", lambda: None)
+    monkeypatch.setattr(subagents, "load_subagent_max_runtime_s", lambda: 60)
+    monkeypatch.setattr(subagents, "load_max_subagent_depth", lambda: 3)
+
+    def failing_factory(record, reg):
+        raise RuntimeError("no session for you")
+
+    result = spawn_subagent(
+        "x", registry=registry, container=container, session_factory=failing_factory
+    )
+    record = registry.subagents[result["name"]]
+    for _ in range(400):
+        if record.state != "running" and any(
+            e.get("kind") == "done" for e in record.events
+        ):
+            break
+        time.sleep(0.005)
+    assert record.state == "finished"
+    assert record.end_reason == "error"
+    report = message_subagent(
+        record.id, "hi", registry=registry, container=container
+    )
+    assert report.startswith("ERROR:"), report
+    assert "no longer running" in report
+
+
+def test_undelivered_injections_are_drained_at_finalize(monkeypatch):
+    """Leftover injections are drained and logged, never lost silently."""
+    registry = fresh_registry()
+    record, created, _ = spawn_with_fake_session(monkeypatch, registry)
+    session = created[0]
+    session.queue_injection({"kind": "message", "id": "m1", "content": "late"})
+    subagents._drain_undelivered_injections(record)
+    assert record.session.take_injections() == []
+
+
+def test_message_item_flows_through_apply_injections():
+    """The tool's injection item lands as a user message in a real session.
+
+    Pins the item shape the message action sends against the real
+    delivery machinery: the raw text is appended to history as a user
+    message and the subagent viewer receives a notice row for it.
+    """
+    from syna.state import set_background_record
+
+    registry = fresh_registry()
+    record = SubagentRecord(id="sax", goal="g", level=2)
+    record.dump_host_path = None
+    set_background_record(None)
+    session = subagents._default_session_factory(record, registry)
+    try:
+        session.queue_injection(
+            {"kind": "message", "id": "m1", "content": "wrap up now"}
+        )
+        assert session.apply_injections() == 1
+        last = session.messages[-1]
+        assert last["role"] == "user"
+        assert last["content"] == "wrap up now"
+        notices = [e for e in record.events if e.get("kind") == "notice"]
+        assert notices and "wrap up now" in notices[-1]["text"]
+    finally:
+        set_background_record(None)
+        session.close()
+
+
+class FakeModelMessage:
+    def __init__(self, content=None, tool_calls=None):
+        self.content = content
+        self.tool_calls = tool_calls
+        self.refusal = None
+
+
+class FakeModelChoice:
+    def __init__(self, message):
+        self.message = message
+        self.finish_reason = (
+            "tool_calls" if getattr(message, "tool_calls", None) else "stop"
+        )
+
+
+class FakeModelResponse:
+    def __init__(self, message):
+        self.choices = [FakeModelChoice(message)]
+
+
+def _tool_call(call_id, name, arguments):
+    return {
+        "id": call_id,
+        "type": "function",
+        "function": {"name": name, "arguments": json.dumps(arguments)},
+    }
+
+
+def test_message_reaches_a_live_subagent_turn(monkeypatch):
+    """Full path: message tool -> queue -> apply_injections -> model request.
+
+    A real AgentSession runs as a subagent on a scripted fake model.
+    While the subagent is blocked inside its second model request, the
+    test queues a message through message_subagent; the next request
+    must carry it as the newest user message after the tool results,
+    the turn must finish with the scripted response, and the viewer
+    history must show the notice row.
+    """
+    from syna.conversation.session import AgentSession
+
+    registry = fresh_registry()
+    container = FakeContainer()
+    monkeypatch.setattr(subagents, "get_container", lambda: container)
+    monkeypatch.setattr(subagents, "register_container", lambda c: None)
+    monkeypatch.setattr(subagents, "unregister_container", lambda: None)
+    monkeypatch.setattr(subagents, "load_subagent_max_runtime_s", lambda: 120)
+    monkeypatch.setattr(subagents, "load_max_subagent_depth", lambda: 3)
+    second_request_in_flight = threading.Event()
+    release_second_request = threading.Event()
+    sessions = []
+
+    class ScriptedChat:
+        def __init__(self, replies):
+            self.replies = list(replies)
+            self.requests = []
+            self.chat = self
+
+        def send(self, **request):
+            self.requests.append(request)
+            if len(self.requests) == 2:
+                second_request_in_flight.set()
+                if not release_second_request.wait(10):
+                    raise RuntimeError("the test never released the second request")
+            return FakeModelResponse(self.replies.pop(0))
+
+    replies = [
+        FakeModelMessage(
+            tool_calls=[_tool_call("call_1", "think", {"thought": "starting"})]
+        ),
+        FakeModelMessage(
+            tool_calls=[_tool_call("call_2", "think", {"thought": "working"})]
+        ),
+        FakeModelMessage(content="report done"),
+    ]
+
+    def factory(record, reg):
+        session = AgentSession(
+            on_event=lambda event: _on_subagent_event(registry, record, event),
+            emit_tool_errors=True,
+            persist_outputs=False,
+            session_id=f"subagent-{record.id}",
+            excluded_tools=SUBAGENT_EXCLUDED_TOOLS,
+            injection_filter=_injection_filter(registry),
+        )
+        session.request_delay = 0
+        session.client = ScriptedChat(replies)
+        sessions.append(session)
+        return session
+
+    result = spawn_subagent(
+        "write the report",
+        registry=registry,
+        container=container,
+        session_factory=factory,
+    )
+    assert "error" not in result, result
+    record = registry.subagents[result["name"]]
+    try:
+        assert second_request_in_flight.wait(10), (
+            "the subagent never made its second model request"
+        )
+        report = message_subagent(
+            record.id,
+            "steer: focus on the report",
+            registry=registry,
+            container=container,
+        )
+        assert report.startswith(f"Subagent '{record.id}': message queued"), report
+        release_second_request.set()
+        for _ in range(2000):
+            if record.state != "running" and any(
+                e.get("kind") == "done" for e in record.events
+            ):
+                break
+            time.sleep(0.005)
+        assert record.state == "finished", record.end_reason
+        assert record.response == "report done"
+        assert len(sessions[0].client.requests) == 3
+        history = sessions[0].client.requests[2]["messages"]
+        contents = [m.get("content") or "" for m in history]
+        injected = [
+            index
+            for index, content in enumerate(contents)
+            if "steer: focus on the report" in content
+        ]
+        assert injected, "the injected message never reached the model request"
+        goal_index = next(
+            index
+            for index, content in enumerate(contents)
+            if "write the report" in content
+        )
+        assert injected[0] > goal_index
+        # The request payload shares the live history list, so the
+        # turn's final assistant reply may appear after the snapshot;
+        # the message itself must be the last user message, with no
+        # tool results following it.
+        assert all(
+            history[index].get("role") == "assistant"
+            for index in range(injected[0] + 1, len(history))
+        ), "the injected message must land after the last tool results"
+        notices = [e for e in record.events if e.get("kind") == "notice"]
+        assert any("steer: focus on the report" in e["text"] for e in notices)
+    finally:
+        release_second_request.set()
+        for _ in range(2000):
+            if record.state != "running" and any(
+                e.get("kind") == "done" for e in record.events
+            ):
+                break
+            time.sleep(0.005)
+
+
+def test_message_kill_check_concurrency_stress(monkeypatch):
+    """Racing message, kill, and check against a live runner never wedges.
+
+    Threads hammer the record while its turn is gated mid-flight and
+    while it settles; every call must return promptly with a string
+    report, the record must settle exactly once, and the session must
+    close cleanly.
+    """
+    registry = fresh_registry()
+    container = FakeContainer()
+    monkeypatch.setattr(subagents, "get_container", lambda: container)
+    monkeypatch.setattr(subagents, "register_container", lambda c: None)
+    monkeypatch.setattr(subagents, "unregister_container", lambda: None)
+    monkeypatch.setattr(subagents, "load_subagent_max_runtime_s", lambda: 120)
+    monkeypatch.setattr(subagents, "load_max_subagent_depth", lambda: 3)
+    gate = threading.Event()
+
+    class GatedSession(FakeSession):
+        def run_turn(self, text):
+            self.turn_text = text
+            gate.wait(10)
+            self.messages.append({"role": "assistant", "content": "final report"})
+
+    def factory(record, reg):
+        return GatedSession(record)
+
+    result = spawn_subagent(
+        "x", registry=registry, container=container, session_factory=factory
+    )
+    record = registry.subagents[result["name"]]
+    failures = []
+
+    def hammer():
+        for _ in range(25):
+            try:
+                message = message_subagent(
+                    record.id, "hi", registry=registry, container=container
+                )
+                assert isinstance(message, str), message
+                killed = kill_subagent(
+                    record.id, registry=registry, container=container, by="model"
+                )
+                assert isinstance(killed, str), killed
+                checked = check_subagent(
+                    record.id, registry=registry, container=container
+                )
+                assert isinstance(checked, str), checked
+            except Exception as exc:
+                failures.append(exc)
+            time.sleep(0.001)
+
+    threads = [threading.Thread(target=hammer) for _ in range(3)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(30)
+    assert not failures, failures
+    assert all(not thread.is_alive() for thread in threads), "a hammer thread wedged"
+    gate.set()
+    for _ in range(2000):
+        if record.state != "running" and any(
+            e.get("kind") == "done" for e in record.events
+        ):
+            break
+        time.sleep(0.005)
+    assert record.state in ("finished", "killed")
+    assert record.session.closed
+    done_rows = [e for e in record.events if e.get("kind") == "done"]
+    assert len(done_rows) == 1
+
+
 def main():
     run_suite(
         [
@@ -704,6 +1140,18 @@ def main():
             test_session_factory_supplies_the_injection_filter,
             test_emit_injected_notice_adds_a_viewer_event,
             test_allegro_is_inherited,
+            test_message_to_unknown_id,
+            test_message_to_ended_subagent_is_refused,
+            test_message_to_stop_pending_subagent_is_refused,
+            test_message_queues_the_raw_text,
+            test_message_caps_an_oversized_text,
+            test_message_before_the_session_starts,
+            test_message_after_settle_is_refused,
+            test_runner_failure_still_settles_and_refuses_messages,
+            test_undelivered_injections_are_drained_at_finalize,
+            test_message_item_flows_through_apply_injections,
+            test_message_reaches_a_live_subagent_turn,
+            test_message_kill_check_concurrency_stress,
         ]
     )
 

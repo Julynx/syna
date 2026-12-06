@@ -106,6 +106,7 @@ from ..state import (
 from .subagents import (
     check_subagent,
     kill_subagent,
+    message_subagent,
     spawn_subagent,
 )
 from .verification import run_verification as v_run_verification
@@ -890,11 +891,12 @@ def subagent(action: str, args: dict):
     """
     Delegate a task to a subagent. The spawn call returns immediately with a subagent name, while the task keeps running in the background. Spawning a subagent allows you to keep working while it performs its task, or wait for it by name using the `wait_for` tool. You will be notified with a message when a subagent you spawn finishes. Subagents share the same pod, only use them for parallel-safe tasks, and plan ahead to avoid race conditions. Limitations: Subagents cannot ask questions to the user, you must handle that yourself.
 
-    - `action` (string, required): must be either `spawn`, `check`, or `kill`.
+    - `action` (string, required): must be either `spawn`, `check`, `message`, or `kill`.
     - `args` (object, required): the arguments for that action; see the list below.
 
     * `spawn`: `goal` (string, required): the task, self-contained and verifiable, naming its deliverable paths; `name` (string, optional): a short string of your choice (letters, digits, dots, hyphens). Generated programatically if not specified; `max_runtime_s` (integer, optional): seconds the subagent may work before its runtime cap stops it; the configured default applies when omitted.
     * `check`: `name` (string, required): the subagent name the spawn returned. Returns state, running time, the tail of its message log, and its transcript path.
+    * `message`: `name` (string, required): the subagent name the spawn returned; `message` (string, required): the text to send, delivered as written.
     * `kill`: `name` (string, required): the subagent name the spawn returned. Stops it at its next pause; its transcript and any response stay in /workspace/subagents/{name}/.
     """
     args = args or {}
@@ -917,7 +919,7 @@ def subagent(action: str, args: dict):
             set_last_exit_code(1)
             return "ERROR: " + result["error"]
         return result
-    if action in ("check", "kill"):
+    if action in ("check", "message", "kill"):
         subagent_name = args.get("name")
         if not isinstance(subagent_name, str) or not subagent_name.strip():
             set_last_exit_code(1)
@@ -927,15 +929,24 @@ def subagent(action: str, args: dict):
             )
         if action == "check":
             result = check_subagent(subagent_name)
-        else:
+        elif action == "kill":
             result = kill_subagent(subagent_name, by="model")
+        else:
+            message_text = args.get("message")
+            if not isinstance(message_text, str) or not message_text.strip():
+                set_last_exit_code(1)
+                return (
+                    "ERROR: subagent message needs 'message': the text"
+                    " to send, as a non-empty string."
+                )
+            result = message_subagent(subagent_name, message_text)
         if result.startswith("ERROR:"):
             set_last_exit_code(1)
         return result
     set_last_exit_code(1)
     return (
         f"ERROR: unknown subagent action '{action}'. Available actions:"
-        " check, kill, spawn"
+        " spawn, check, message, kill"
     )
 
 

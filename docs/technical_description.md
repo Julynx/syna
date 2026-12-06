@@ -1616,6 +1616,19 @@ close a cycle: tools -> here -> session -> parse -> tools).
   subagent spawned from an Allegro turn gets `set_allegro(True)` (the
   prompt suffix and the lighter runtime profile), so delegated speed
   matches the spawning turn's.
+- **message.** `message_subagent` sends the parent's text into a
+  running subagent: the text is queued raw (no framing added) through
+  `session.queue_injection` and lands in the subagent's history at the
+  next request boundary via `apply_injections`, so it never interrupts
+  a running tool call. The subagent viewer renders it as a notice row,
+  and the next request's dump carries it into the transcript. Gating
+  runs under the registry lock, and every runner state flip (normal
+  end, kill before start, runner failure) holds that same lock, so the
+  ended-record check cannot race. One residual window: a message
+  queued while the turn's final model request is in flight may go
+  unread; the runner drains and logs such leftovers at finalize.
+  Refusals cover the unknown id, an ended record, a stop already
+  requested, and a session that has not started yet.
 - **Streaming.** Session events are compacted (`model` text,
   `tool` rows with signature and capped previews, `error`s,
   `share_file` metadata, and a final `done` row), appended to the

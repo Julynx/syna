@@ -25,6 +25,7 @@ import shutil
 import tempfile
 import threading
 import time
+import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -126,10 +127,12 @@ def subagent_runtime_cap_s(record: SubagentRecord) -> int:
     return load_subagent_max_runtime_s()
 
 
-def _cap(text: str, limit: int = STREAM_CAP_CHARS) -> str:
+def _cap(
+    text: str, limit: int = STREAM_CAP_CHARS, marker: str = "..."
+) -> str:
     """Bound a streamed string for transport and history memory."""
     text = str(text or "")
-    return text if len(text) <= limit else text[:limit] + "..."
+    return text if len(text) <= limit else text[:limit] + marker
 
 
 def subagent_header(level: int, max_depth: int) -> str:
@@ -149,6 +152,25 @@ def subagent_header(level: int, max_depth: int) -> str:
     )
 
 
+def _resolve_background_context(container, registry=None):
+    """The container default and registry a background tool call acts on.
+
+    Shared by spawn, check, message, and kill: in a pod the registry
+    keys by container identity, on the host (unleashed) by the runtime
+    key. A caller that already holds a registry still gets the
+    container default resolved for artifact copies.
+    """
+    if container is None and not is_unleashed():
+        container = get_container()
+    if registry is None:
+        registry = (
+            registry_for(None, get_runtime_key())
+            if is_unleashed()
+            else registry_for(container)
+        )
+    return container, registry
+
+
 def spawn_subagent(
     goal: str,
     name: str | None = None,
@@ -165,15 +187,8 @@ def spawn_subagent(
     the thread is running. Failures return {"error": ...} in the
     what/why/how style.
     """
-    if container is None and not is_unleashed():
-        container = get_container()
+    container, registry = _resolve_background_context(container, registry)
     runtime_key = get_runtime_key()
-    if registry is None:
-        registry = (
-            registry_for(None, runtime_key)
-            if is_unleashed()
-            else registry_for(container)
-        )
     level = get_background_level()
     max_depth = load_max_subagent_depth()
     if level + 1 > max_depth:
@@ -349,24 +364,33 @@ def _run_subagent(
             logger.exception("Subagent '%s' turn failed", record.id)
         finally:
             cap_timer.cancel()
-        if record.kill_requested.is_set():
-            record.state = "killed"
-            record.end_reason = f"stopped by the {record.stopped_by or 'user'}"
-        elif record.cap_fired.is_set():
-            record.state = "finished"
-            record.end_reason = "runtime cap"
-        else:
-            record.state = "finished"
-            record.end_reason = "response"
+        # The state flip holds the registry lock, the same lock a
+        # concurrent message or kill call holds for its gating, so
+        # both observe either a turn still running or an ended record
+        # to refuse; no torn state in between. (A message queued while
+        # the turn's final model request is in flight can still go
+        # unread; the finalize drain logs it.)
+        with registry.lock:
+            if record.kill_requested.is_set():
+                record.state = "killed"
+                record.end_reason = f"stopped by the {record.stopped_by or 'user'}"
+            elif record.cap_fired.is_set():
+                record.state = "finished"
+                record.end_reason = "runtime cap"
+            else:
+                record.state = "finished"
+                record.end_reason = "response"
         if not record.response:
             record.response = _last_assistant_content(session)
     except _KilledBeforeStart:
-        record.state = "killed"
-        record.end_reason = f"stopped by the {record.stopped_by or 'user'}"
+        with registry.lock:
+            record.state = "killed"
+            record.end_reason = f"stopped by the {record.stopped_by or 'user'}"
     except Exception:
         logger.exception("Subagent '%s' runner failed", record.id)
-        record.state = "finished"
-        record.end_reason = "error"
+        with registry.lock:
+            record.state = "finished"
+            record.end_reason = "error"
     finally:
         set_background_level(None)
         set_background_record(None)
@@ -377,11 +401,39 @@ def _run_subagent(
         if record.state != "running" and record.finished_at is None:
             record.finished_at = time.time()
         if record.session is not None:
+            _drain_undelivered_injections(record)
             try:
                 record.session.close()
             except Exception:
                 logger.exception("Subagent '%s' client cleanup failed", record.id)
         _finalize_subagent(registry, record, container)
+
+
+def _drain_undelivered_injections(record) -> None:
+    """Log injections queued but never read by the finished turn.
+
+    A message sent while the turn's final model request was in flight
+    can no longer reach the model: injections are applied at request
+    boundaries, and the turn may end before the next one. The drain
+    makes such losses visible in the log instead of dropping them
+    silently; the text itself is not replayed, since there is no turn
+    left to read it.
+    """
+    if record.session is None:
+        return
+    try:
+        leftovers = record.session.take_injections()
+    except Exception:
+        get_logger().exception(
+            "Subagent '%s' injection drain failed", record.id
+        )
+        return
+    for item in leftovers:
+        get_logger().warning(
+            "Subagent '%s' never read an injected message: %.200s",
+            record.id,
+            item.get("content"),
+        )
 
 
 class _KilledBeforeStart(Exception):
@@ -418,6 +470,11 @@ def _compact_event(event: dict) -> dict | None:
     event_type = event.get("type")
     if event_type == "model_message":
         return {"kind": "model", "content": _cap(event.get("content"))}
+    if event_type == "user_message":
+        # A message delivered into the subagent (the parent's message
+        # action, or the web UI's send-now) renders as a notice row; the
+        # initial goal message never emits this event type.
+        return {"kind": "notice", "text": _cap(event.get("content"), 500)}
     if event_type == "injected_notice":
         return {"kind": "notice", "text": _cap(event.get("content"), 500)}
     if event_type == "error":
@@ -644,14 +701,7 @@ def check_subagent(
     container=None,
 ) -> str:
     """Report a subagent's state, tail of its message log, and paths."""
-    if container is None and not is_unleashed():
-        container = get_container()
-    if registry is None:
-        registry = (
-            registry_for(None, get_runtime_key())
-            if is_unleashed()
-            else registry_for(container)
-        )
+    container, registry = _resolve_background_context(container, registry)
     with registry.lock:
         record = registry.subagents.get(subagent_id)
     if record is None:
@@ -735,17 +785,10 @@ def kill_subagent(
     right here so the reported paths are true immediately, and again
     when the runner actually ends (with the final transcript and
     response). The settled path re-reads through `check_subagent`
-    outside the lock: a settled state is monotonic, so the racy window
-    cannot change the answer.
+    outside the lock: the runner records its end state under the same
+    lock, so the re-read can only observe the same ended state.
     """
-    if container is None and not is_unleashed():
-        container = get_container()
-    if registry is None:
-        registry = (
-            registry_for(None, get_runtime_key())
-            if is_unleashed()
-            else registry_for(container)
-        )
+    container, registry = _resolve_background_context(container, registry)
     with registry.lock:
         record = registry.subagents.get(subagent_id)
         if record is None:
@@ -782,4 +825,63 @@ def kill_subagent(
         f" transcript is at {pod_dir}/{DUMP_COPY_NAME} and its response"
         f" will land at {pod_dir}/{RESPONSE_COPY_NAME} ({location}). A"
         " notice arrives here when it has fully stopped."
+    )
+
+
+def message_subagent(
+    subagent_id: str,
+    message: str,
+    registry: PodRegistry | None = None,
+    container=None,
+) -> str:
+    """Send a message to a running subagent; it reads it at its next pause.
+
+    The text is queued through the session's injection machinery and
+    is appended to the subagent's history at the next request boundary,
+    after its current tool batch finishes and before its next model
+    request, so it never interrupts a running tool call. The text is
+    delivered as written, with no framing added.
+
+    Gating runs under the registry lock, and every runner state flip
+    (normal end, kill before start, runner failure) holds that same
+    lock, so the ended-record check cannot race. One residual window
+    remains: a message queued while the turn's final model request is
+    in flight can go unread, because the turn may end before the next
+    request boundary; the runner drains and logs such leftovers at
+    finalize. Refusals cover the unknown id, an ended record, a stop
+    already requested, and a session that has not started yet.
+    """
+    container, registry = _resolve_background_context(container, registry)
+    with registry.lock:
+        record = registry.subagents.get(subagent_id)
+        if record is None:
+            return "ERROR: " + unknown_id_error(subagent_id)
+        if record.state != "running":
+            return (
+                f"ERROR: subagent '{subagent_id}' is no longer running"
+                f" ({subagent_status_summary(record)}). Its transcript and"
+                " any response are reported by subagent check."
+            )
+        if record.kill_requested.is_set():
+            return (
+                f"ERROR: subagent '{subagent_id}' has a stop already"
+                " requested; the message may not be acted on."
+            )
+        if record.session is None:
+            return (
+                f"ERROR: subagent '{subagent_id}' has not started its"
+                " session yet; send the message again shortly."
+            )
+        record.session.queue_injection(
+            {
+                "kind": "message",
+                "id": uuid.uuid4().hex,
+                "content": _cap(message, STREAM_CAP_CHARS, " ...[truncated]"),
+            }
+        )
+    runtime = time.time() - record.started
+    return (
+        f"Subagent '{subagent_id}': message queued; it reads it after"
+        f" its current tool call finishes (runtime {runtime:.0f}s of a"
+        f" {subagent_runtime_cap_s(record)}s cap)."
     )

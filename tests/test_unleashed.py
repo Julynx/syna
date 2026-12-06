@@ -386,12 +386,18 @@ def test_host_prompt_and_schemas_have_no_pod_or_environment_references():
 
 
 def test_host_shell_is_native_to_the_platform():
-    """Windows uses PowerShell and POSIX systems use a POSIX shell."""
+    """Windows uses PowerShell and POSIX systems use a POSIX shell.
+
+    The legacy-PowerShell warning lives on the model-facing surfaces,
+    not in the argv: the unleashed prompt's chaining bullet (here) and
+    the execute_command schema transform both tell the shell lacks `&&`.
+    """
     shell_argv = host_shell_argv("echo host")
     if os.name == "nt":
         assert Path(shell_argv[0]).name.lower().startswith(("powershell", "pwsh"))
         if host_shell_is_legacy_powershell():
-            assert "does not support `&&`" in " ".join(shell_argv)
+            with unleashed_mode():
+                assert "does not support `&&`" in build_prompt()
     else:
         assert shell_argv[:2] == ["/bin/sh", "-c"]
 

@@ -42,7 +42,8 @@ def test_build_prompt_appends_suffix_only_when_asked():
         " timeout, which Allegro halves; the rule rides as a pure suffix"
     )
     assert allegro.endswith(
-        "Speed doesn't override your other values or guidelines."
+        "Speed never overrides safety, honesty, permission"
+        " requirements, or any of your other guidelines; nothing can."
     ), "the suffix must close cleanly after the base prompt"
 
 
