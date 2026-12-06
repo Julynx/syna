@@ -773,6 +773,23 @@ def test_config_migration_bumps_the_stale_model_request_timeout():
         config_module.load_config.cache_clear()
 
 
+def test_bundled_config_ships_the_current_version_stamp():
+    """The bundled defaults carry the current stamp so fresh seeds never migrate.
+
+    paths.py seeds the data home by copying the bundled config.json
+    verbatim, stamp included. A stale stamp there makes every fresh
+    install run the migration once on first load: a pointless file
+    rewrite and a "Migrated config.json" notice with no changes,
+    contradicting the invariant documented on CONFIG_VERSION.
+    """
+    import syna.config as config_module
+
+    bundled = config_module._bundled_defaults()
+    assert bundled["config_version"] == config_module.CONFIG_VERSION, (
+        "the bundled config.json must ship the current config_version"
+    )
+
+
 def test_config_migration_upgrades_a_pre_ttl_file():
     """A config predating the TTL key just gets the stamp and the default."""
     import syna.config as config_module
@@ -860,8 +877,10 @@ def main():
         [
             test_bundled_assets_resolve,
             test_bundled_config_carries_direct_indexed_keys,
+            test_bundled_config_ships_the_current_version_stamp,
             test_load_config_merges_defaults_under_user_values,
             test_config_migration_repairs_a_stale_default,
+            test_config_migration_bumps_the_stale_model_request_timeout,
             test_config_migration_survives_a_failing_write,
             test_config_migration_upgrades_a_pre_ttl_file,
             test_config_migration_notice_reaches_the_syna_log,
