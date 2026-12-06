@@ -127,9 +127,7 @@ def subagent_runtime_cap_s(record: SubagentRecord) -> int:
     return load_subagent_max_runtime_s()
 
 
-def _cap(
-    text: str, limit: int = STREAM_CAP_CHARS, marker: str = "..."
-) -> str:
+def _cap(text: str, limit: int = STREAM_CAP_CHARS, marker: str = "...") -> str:
     """Bound a streamed string for transport and history memory."""
     text = str(text or "")
     return text if len(text) <= limit else text[:limit] + marker
@@ -424,9 +422,7 @@ def _drain_undelivered_injections(record) -> None:
     try:
         leftovers = record.session.take_injections()
     except Exception:
-        get_logger().exception(
-            "Subagent '%s' injection drain failed", record.id
-        )
+        get_logger().exception("Subagent '%s' injection drain failed", record.id)
         return
     for item in leftovers:
         get_logger().warning(

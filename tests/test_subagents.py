@@ -702,9 +702,7 @@ def test_message_to_ended_subagent_is_refused():
     record.dump_host_path = None
     record.session = FakeSession(record)
     registry.subagents["sa"] = record
-    report = message_subagent(
-        "sa", "hi", registry=registry, container=FakeContainer()
-    )
+    report = message_subagent("sa", "hi", registry=registry, container=FakeContainer())
     assert report.startswith("ERROR:"), report
     assert "no longer running" in report
     assert "finished with a response" in report
@@ -717,9 +715,7 @@ def test_message_to_stop_pending_subagent_is_refused():
     record.kill_requested.set()
     record.session = FakeSession(record)
     registry.subagents["sa"] = record
-    report = message_subagent(
-        "sa", "hi", registry=registry, container=FakeContainer()
-    )
+    report = message_subagent("sa", "hi", registry=registry, container=FakeContainer())
     assert report.startswith("ERROR:"), report
     assert "stop already requested" in report
     assert record.session.queued == []
@@ -801,9 +797,7 @@ def test_message_after_settle_is_refused(monkeypatch):
     registry = fresh_registry()
     record, _created, container = spawn_with_fake_session(monkeypatch, registry)
     assert record.state != "running"
-    report = message_subagent(
-        record.id, "hi", registry=registry, container=container
-    )
+    report = message_subagent(record.id, "hi", registry=registry, container=container)
     assert report.startswith("ERROR:"), report
     assert "no longer running" in report
 
@@ -839,9 +833,7 @@ def test_runner_failure_still_settles_and_refuses_messages(monkeypatch):
         time.sleep(0.005)
     assert record.state == "finished"
     assert record.end_reason == "error"
-    report = message_subagent(
-        record.id, "hi", registry=registry, container=container
-    )
+    report = message_subagent(record.id, "hi", registry=registry, container=container)
     assert report.startswith("ERROR:"), report
     assert "no longer running" in report
 
