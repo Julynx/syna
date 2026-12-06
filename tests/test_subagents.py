@@ -133,6 +133,10 @@ def test_concurrent_cap_error_text(monkeypatch):
     result = spawn_subagent("x", registry=registry, container=FakeContainer())
     assert "error" in result
     assert "4 are already running" in result["error"]
+    assert "sa0, sa1, sa2, sa3" in result["error"], (
+        "the error names the running subagents so the caller can pick"
+        " which one to wait for or stop"
+    )
     assert "wait_for" in result["error"]
 
 

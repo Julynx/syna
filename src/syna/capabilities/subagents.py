@@ -206,17 +206,21 @@ def spawn_subagent(
             )
         }
     with registry.lock:
-        running = sum(
-            1 for record in registry.subagents.values() if record.state == "running"
-        )
+        running_records = [
+            record.id
+            for record in registry.subagents.values()
+            if record.state == "running"
+        ]
+    running = len(running_records)
     concurrent_cap = load_max_concurrent_subagents()
     if running >= concurrent_cap:
         return {
             "error": (
                 f"You cannot spawn more subagents right now: {running} are"
-                f" already running (the limit is {concurrent_cap}). Wait"
-                " for one to finish with wait_for, stop one with subagent"
-                " kill, or do the work yourself."
+                f" already running (the limit is {concurrent_cap}):"
+                f" {', '.join(running_records)}. Wait for one to finish"
+                " with wait_for, stop one with subagent kill, or do the"
+                " work yourself."
             )
         }
     subagent_id, error = reserve_id(registry, "subagent", name)

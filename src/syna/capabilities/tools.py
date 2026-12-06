@@ -891,7 +891,7 @@ def _check_process(process_id: str) -> str:
 
 def subagent(action: str, args: dict):
     """
-    Delegate a task to a subagent. The spawn call returns immediately with a subagent name, while the task keeps running in the background. Spawning a subagent allows you to keep working while it performs its task, or wait for it by name using the `wait_for` tool. You will be notified with a message when a subagent you spawn finishes. Subagents share the same pod, only use them for parallel-safe tasks, and plan ahead to avoid race conditions. Limitations: Subagents cannot ask questions to the user, you must handle that yourself.
+    Delegate a task to a subagent. The spawn call returns immediately with a subagent name, while the task keeps running in the background. Spawning a subagent allows you to keep working while it performs its task, or wait for it by name using the `wait_for` tool. You will be notified with a message when a subagent you spawn finishes. Subagents share the same pod, only use them for parallel-safe tasks, and plan ahead to avoid race conditions. Limitations: Subagents cannot ask questions to the user, you must handle that yourself. At most 4 subagents run concurrently and nesting is capped at 3 levels; the configured `max_concurrent_subagents` and `max_subagent_depth` apply, and a spawn that would exceed either is rejected with the current numbers.
 
     - `action` (string, required): must be either `spawn`, `check`, `message`, or `kill`.
     - `args` (object, required): the arguments for that action; see the list below.
