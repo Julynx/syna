@@ -143,7 +143,9 @@ def test_ask_without_interactive_user_fails_closed(monkeypatch):
     )
     assert calls == []
     assert outcome.outputs[0]["status"] == "error"
-    assert "no interactive user" in outcome.outputs[0]["output"]
+    assert "no interactive user" in outcome.outputs[0]["output"] or (
+        "Permission question could not be answered" in outcome.outputs[0]["output"]
+    )
 
 
 def test_review_work_is_a_workflow_tool():

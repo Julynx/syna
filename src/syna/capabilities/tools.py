@@ -905,7 +905,7 @@ def _check_process(process_id: str) -> str:
 
 def subagent(action: str, args: dict):
     """
-    Delegate independent, parallel-safe work to a background subagent. `spawn` returns immediately with a name. Subagents share the pod, so assign disjoint deliverable and notes paths to avoid races. They cannot ask the user or deliver files; you handle questions, delivery, and verification of important results. While a subagent works, continue other work. To sleep until it finishes, call the separate `wait_for` tool; `check` reports its current state without waiting. Inspect subagent artifacts rather than trusting its report alone. By default at most 4 run concurrently and nesting is capped at 3 levels; exceeding either rejects the spawn.
+    Delegate independent, parallel-safe work to a background subagent. `spawn` returns immediately with a name. Subagents share the pod, so assign disjoint deliverable and notes paths to avoid races. They cannot ask the user, deliver files, generate images or speech, or review their own work; you handle questions, delivery, and verification of important results. While a subagent works, continue other work. To sleep until it finishes, call the separate `wait_for` tool; `check` reports its current state without waiting. Inspect subagent artifacts rather than trusting its report alone. By default at most 4 run concurrently and nesting is capped at 3 levels; exceeding either rejects the spawn.
 
     - `action` (string, required): `spawn`, `check`, `message`, or `kill`.
     - `args` (object, required): Parameters for that action.
