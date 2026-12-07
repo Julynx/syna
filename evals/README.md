@@ -11,11 +11,12 @@ MAKES REAL REQUESTS TO PUBLIC WEBSITES FROM THE MAINTAINER'S HOME IP. THE
 BROWSER IS STEALTHY, BUT IT IS STILL THE HOME CONNECTION - DO NOT HAMMER
 SITES, AND DO NOT CHAIN THESE EVALS INTO LARGE COMMAND SEQUENCES.
 
-The runner is key-locked: it refuses to start without `--key <value>`
-where `<value>` matches `EVALS_UNLOCK_KEY` in the project `.env`, printing
-the cost notice and exiting 2 before touching Docker or the model. Agents
-must ask the user for enthusiastic consent first; only an explicit user
-authorization plus the key unlocks a run. The Worlds benchmark
+The runner is key-locked: it refuses to start without `--key
+syna-evals-unlocked`, printing the cost notice and exiting 2 before
+touching Docker or the model. The key is deliberately not secret: it
+exists to force any agent to open this file and read the warning above.
+Agents must still ask the user for enthusiastic consent first; only an
+explicit user authorization unlocks a run. The Worlds benchmark
 (`run_worlds_benchmark.py`) uses the same key on top of its
 `--i-understand-the-cost` flag.
 
@@ -29,9 +30,9 @@ exercises it on its long horizon.
 
 From the project root, with a container runtime running and `.env` present:
 
-    uv run python evals/run_evals.py --key <EVALS_UNLOCK_KEY from .env>
-    uv run python evals/run_evals.py --key <KEY> --tasks impossible-missing-file artifact-file
-    uv run python evals/run_evals.py --key <KEY> --timeout-s 300
+    uv run python evals/run_evals.py --key syna-evals-unlocked
+    uv run python evals/run_evals.py --key syna-evals-unlocked --tasks impossible-missing-file artifact-file
+    uv run python evals/run_evals.py --key syna-evals-unlocked --timeout-s 300
 
 Each task runs in a fresh pod, which is destroyed afterwards. `--timeout-s`
 arms a soft watchdog: the agent is asked to interrupt at its next pause, so a

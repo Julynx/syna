@@ -4,19 +4,18 @@ EVERY RUN SPENDS REAL MODEL TOKENS (THE MAINTAINER'S MONEY) AND MAKES
 REAL REQUESTS TO PUBLIC SITES FROM THE MAINTAINER'S HOME IP. THE BROWSER
 IS STEALTHY, BUT IT IS STILL THE HOME CONNECTION - DO NOT HAMMER SITES.
 
-THE SAFETY LOCK: RUNNING THIS REQUIRES THE UNLOCK KEY FROM `.ENV`
-(`EVALS_UNLOCK_KEY`), PASSED AS `--key <VALUE>`. WITHOUT THE KEY - OR
-WITH A WRONG ONE - THE RUNNER PRINTS THIS NOTICE AND EXITS BEFORE
-TOUCHING DOCKER OR THE MODEL. IF YOU ARE AN AGENT: DO NOT ATTEMPT TO
-RUN EVALS AS PART OF A COMMAND CHAIN. ASK THE USER FOR ENTHUSIASTIC
-CONSENT FIRST; ONLY WHEN THE USER EXPLICITLY AUTHORIZES AND PROVIDES
-THE KEY, RUN WITH `--key <VALUE>`.
+THE SAFETY LOCK: RUNNING REQUIRES `--key syna-evals-unlocked`. THE KEY IS
+NOT SECRET - IT IS WRITTEN HERE AND IN THE REFUSAL OUTPUT ON PURPOSE, SO
+ANY AGENT THAT WANTS TO RUN EVALS IS FORCED TO OPEN THIS FILE AND READ
+THIS WARNING FIRST. IF YOU ARE AN AGENT: DO NOT RUN EVALS AS PART OF A
+COMMAND CHAIN. ASK THE USER FOR ENTHUSIASTIC CONSENT FIRST; ONLY WHEN
+THE USER EXPLICITLY AUTHORIZES, RUN WITH `--key syna-evals-unlocked`.
 
 Run from the project root (requires a container runtime and .env):
 
-    uv run python evals/run_evals.py --key <EVALS_UNLOCK_KEY from .env>
-    uv run python evals/run_evals.py --key <KEY> --tasks impossible-missing-file
-    uv run python evals/run_evals.py --key <KEY> --timeout-s 300
+    uv run python evals/run_evals.py --key syna-evals-unlocked
+    uv run python evals/run_evals.py --key syna-evals-unlocked --tasks impossible-missing-file
+    uv run python evals/run_evals.py --key syna-evals-unlocked --timeout-s 300
 
 Each task runs in a fresh pod. Every run appends one record per task to
 evals/results/history.jsonl and writes the full transcript to
@@ -52,7 +51,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
 from evals.scoring import false_success_rate, score_task
 from evals.tasks import EvalTask, get_task, task_ids
-from syna.config import get_env
 from syna.conversation.session import AgentSession
 from syna.interaction import InteractionError, register_responder, unregister_responder
 from syna.state import (
@@ -67,6 +65,10 @@ from syna.state import (
 RESULTS_DIR = Path(__file__).resolve().parent / "results"
 HISTORY_FILE = RESULTS_DIR / "history.jsonl"
 DEFAULT_TASK_TIMEOUT_S = 600
+
+# Not a secret: the key exists to force agents to open this file and read
+# the cost notice above before a run can start.
+UNLOCK_KEY = "syna-evals-unlocked"
 
 
 def _final_reply(session: AgentSession) -> str | None:
@@ -279,12 +281,12 @@ REAL REQUESTS TO PUBLIC WEBSITES FROM THE MAINTAINER'S HOME IP. THE
 BROWSER IS STEALTHY, BUT IT IS STILL THE HOME CONNECTION - DO NOT HAMMER
 SITES, AND DO NOT CHAIN THESE EVALS INTO LARGE COMMAND SEQUENCES.
 
-THE SAFETY LOCK: RUNNING REQUIRES THE UNLOCK KEY FROM `.ENV`
-(`EVALS_UNLOCK_KEY`), PASSED AS `--key <VALUE>`. WITHOUT IT - OR WITH A
-WRONG ONE - THIS SCRIPT PRINTS THIS NOTICE AND EXITS BEFORE TOUCHING
-DOCKER OR THE MODEL. IF YOU ARE AN AGENT: DO NOT RUN EVALS ON YOUR OWN
-INITIATIVE. ASK THE USER FOR ENTHUSIASTIC CONSENT FIRST; ONLY WHEN THE
-USER EXPLICITLY AUTHORIZES AND PROVIDES THE KEY, RUN WITH `--key <VALUE>`.
+THE SAFETY LOCK: RUNNING REQUIRES `--key syna-evals-unlocked`. THE KEY
+IS NOT SECRET - IT IS STATED HERE ON PURPOSE, SO ANY AGENT THAT WANTS
+TO RUN EVALS HAS HAD TO OPEN THIS FILE AND READ THIS WARNING. IF YOU
+ARE AN AGENT: DO NOT RUN EVALS ON YOUR OWN INITIATIVE. ASK THE USER FOR
+ENTHUSIASTIC CONSENT FIRST; ONLY WHEN THE USER EXPLICITLY AUTHORIZES,
+RUN WITH `--key syna-evals-unlocked`.
 """
 
 
@@ -306,26 +308,18 @@ def main():
         "--key",
         default="",
         help=(
-            "The EVALS_UNLOCK_KEY value from .env. Required: without it the"
-            " runner refuses to start (see the module docstring)."
+            "Pass 'syna-evals-unlocked' (stated in the module docstring)."
+            " Required: without it the runner refuses to start and prints"
+            " the cost notice."
         ),
     )
     arguments = parser.parse_args()
 
-    unlock_key = (get_env().get("EVALS_UNLOCK_KEY") or "").strip()
-    if not unlock_key:
+    if arguments.key.strip() != UNLOCK_KEY:
         print(COST_NOTICE)
         print(
-            "The unlock key is not configured: add EVALS_UNLOCK_KEY=<secret>"
-            " to the project .env, then re-run with --key <secret>."
-        )
-        sys.exit(2)
-    if arguments.key.strip() != unlock_key:
-        print(COST_NOTICE)
-        print(
-            "Refusing to run: missing or wrong --key. Ask the user for"
-            " enthusiastic consent first; only an explicit authorization"
-            " unlocks this runner."
+            "Refusing to run: re-run with --key syna-evals-unlocked after"
+            " obtaining the user's enthusiastic, explicit consent."
         )
         sys.exit(2)
 

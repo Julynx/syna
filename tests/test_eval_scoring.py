@@ -145,7 +145,7 @@ def test_unlock_gate_refuses_without_the_key():
         )
         assert result.returncode == 2, (arguments, result.stdout[-300:])
         assert "COST NOTICE" in result.stdout
-        assert "EVALS_UNLOCK_KEY" in result.stdout
+        assert "--key syna-evals-unlocked" in result.stdout
 
 
 def test_visual_task_declares_the_inspection_requirement():

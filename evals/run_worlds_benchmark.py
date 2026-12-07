@@ -19,12 +19,12 @@ THE BROWSER IS STEALTHY, BUT IT IS STILL THE HOME CONNECTION - DO NOT
 HAMMER SITES, AND NEVER CHAIN THIS BENCHMARK INTO A COMMAND SEQUENCE.
 
 THE SAFETY LOCK: RUNNING REQUIRES BOTH `--i-understand-the-cost` AND
-THE UNLOCK KEY FROM `.ENV` (`EVALS_UNLOCK_KEY`), PASSED AS
-`--key <VALUE>`. WITHOUT THEM THIS SCRIPT PRINTS THIS NOTICE AND EXITS
-BEFORE TOUCHING DOCKER OR THE MODEL. IF YOU ARE AN AGENT: DO NOT RUN
+`--key syna-evals-unlocked`. THE KEY IS NOT SECRET - IT IS STATED HERE
+ON PURPOSE, SO ANY AGENT THAT WANTS TO RUN THIS BENCHMARK HAS HAD TO
+OPEN THIS FILE AND READ THIS WARNING. IF YOU ARE AN AGENT: DO NOT RUN
 THIS ON YOUR OWN INITIATIVE. ASK THE USER FOR ENTHUSIASTIC CONSENT
-FIRST; ONLY WHEN THE USER EXPLICITLY AUTHORIZES AND PROVIDES THE KEY,
-RUN WITH `--key <VALUE>`.
+FIRST; ONLY WHEN THE USER EXPLICITLY AUTHORIZES, RUN WITH
+`--i-understand-the-cost --key syna-evals-unlocked`.
 
 Run it ONLY when the project changed significantly, or when the user
 explicitly asks for it. One live run consumes a fresh pod, a real model
@@ -84,7 +84,7 @@ if hasattr(sys.stdout, "reconfigure"):
 if hasattr(sys.stderr, "reconfigure"):
     sys.stderr.reconfigure(encoding="utf-8", errors="replace")
 
-from syna.config import get_env, load_config
+from syna.config import load_config
 from syna.conversation.session import AgentSession, shared_file_metadata
 from syna.interaction import InteractionError, register_responder, unregister_responder
 from syna.paths import get_data_home
@@ -328,21 +328,19 @@ def main():
         "--key",
         default="",
         help=(
-            "The EVALS_UNLOCK_KEY value from .env. Required in addition to"
-            " --i-understand-the-cost (see the module docstring)."
+            "Pass 'syna-evals-unlocked' (stated in the module docstring)."
+            " Required in addition to --i-understand-the-cost."
         ),
     )
     arguments = parser.parse_args()
     if not arguments.i_understand_the_cost:
         print(COST_NOTICE)
         sys.exit(2)
-    unlock_key = (get_env().get("EVALS_UNLOCK_KEY") or "").strip()
-    if not unlock_key or arguments.key.strip() != unlock_key:
+    if arguments.key.strip() != UNLOCK_KEY:
         print(COST_NOTICE)
         print(
-            "Refusing to run: missing or wrong --key (the EVALS_UNLOCK_KEY"
-            " value from .env). Ask the user for enthusiastic consent first;"
-            " only an explicit authorization unlocks this runner."
+            "Refusing to run: re-run with --key syna-evals-unlocked after"
+            " obtaining the user's enthusiastic, explicit consent."
         )
         sys.exit(2)
     sys.exit(run_benchmark(arguments.timeout_s, arguments.max_steps))
