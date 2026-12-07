@@ -418,7 +418,7 @@ def browser(command: str, args: dict[str, Any]):
     * `scroll`: `direction` (`down`, `up`, `top`, or `bottom`), `amount` (fraction of viewport height, default 0.8). Return the visible viewport.
     * `back`: no arguments.
     * `read`: `ref` (integer; omit for the whole page), `max_chars` (integer). Read the full plain text of the page or of an element; use it when a view truncated something you need. Tables use one line per row with cells separated by ` | `.
-    * `screenshot`: no arguments. Save the current viewport to an image in the pod and return its path for `inspect_image` or delivery by the main agent. Use for requested screenshots or visual debugging.
+    * `screenshot`: no arguments. Save the current viewport to an image in the pod and return its path for `inspect_image` or delivery with `share_file`. Use for requested screenshots or visual debugging.
 
     Refs expire after navigation or major page changes; use the newest output. Submitting forms that send, post, or buy something needs approval (see Protecting the user).
     """
@@ -620,7 +620,7 @@ def speech_to_text(file_path: str, language: str | None = None):
 
 def text_to_speech(file_path: str):
     """
-    Synthesize spoken audio from a text file and save it in `/workspace/audio`; the main agent delivers it with `share_file`. Each request accepts at most 4000 characters. Split longer text into parts of at most 4000 characters, synthesize each part, and deliver all parts. A round-trip through speech_to_text is lossy and may drop words.
+    Synthesize spoken audio from a text file, save it in `/workspace/audio`, and deliver it with `share_file`. Each request accepts at most 4000 characters. Split longer text into parts of at most 4000 characters, synthesize each part, and deliver all parts. A round-trip through speech_to_text is lossy and may drop words.
 
     - `file_path` (string, required): Absolute path to a text file in the pod.
     """
@@ -676,7 +676,7 @@ def text_to_image(prompt: str):
     """
     Generate an original artistic image and save it in `/workspace/images`. Use it for original art or imaginative depictions, not for factual representations of real events, people, places, species, products, or other subjects; source factual images reliably instead.
 
-    Do not use it for infographics, labeled compositions, diagrams, charts, maps, or other data-bearing visuals. It cannot source pod or web images and may invent geography, values, or labels; compose or render those visuals programmatically. If generation is unavailable or unsuitable, use sourced images or scripts. The main agent delivers the result with `share_file`.
+    Do not use it for infographics, labeled compositions, diagrams, charts, maps, or other data-bearing visuals. It cannot source pod or web images and may invent geography, values, or labels; compose or render those visuals programmatically. If generation is unavailable or unsuitable, use sourced images or scripts. Deliver the result with `share_file`.
 
     - `prompt` (string, required): Concrete description of the subject, style, composition, lighting, and mood.
     """
@@ -712,7 +712,7 @@ def text_to_image(prompt: str):
 
 def share_file(file_path: str):
     """
-    Make a pod file or directory available to the user; directories are delivered as one zip. The main agent must share every requested deliverable before its final response: a pod path alone is not delivery. Report a file as shared only after this call succeeds. Exclude bulky or irrelevant content such as virtualenvs, `node_modules`, and caches; copy deliverables into a clean folder first if needed.
+    Make a pod file or directory available to the user; directories are delivered as one zip. Share every requested deliverable before the final response: a pod path alone is not delivery. Report a file as shared only after this call succeeds. Exclude bulky or irrelevant content such as virtualenvs, `node_modules`, and caches; copy deliverables into a clean folder first if needed.
 
     - `file_path` (string, required): Absolute path to an existing file or directory in the pod.
     """
@@ -905,7 +905,7 @@ def _check_process(process_id: str) -> str:
 
 def subagent(action: str, args: dict):
     """
-    Delegate independent, parallel-safe work to a background subagent. `spawn` returns immediately with a name. Subagents share the pod, so assign disjoint deliverable and notes paths to avoid races. They cannot ask the user or deliver files; the main agent handles questions, delivery, and verification of important results. While a subagent works, continue other work. To sleep until it finishes, call the separate `wait_for` tool; `check` reports its current state without waiting. Inspect subagent artifacts rather than trusting its report alone. By default at most 4 run concurrently and nesting is capped at 3 levels; exceeding either rejects the spawn.
+    Delegate independent, parallel-safe work to a background subagent. `spawn` returns immediately with a name. Subagents share the pod, so assign disjoint deliverable and notes paths to avoid races. They cannot ask the user or deliver files; you handle questions, delivery, and verification of important results. While a subagent works, continue other work. To sleep until it finishes, call the separate `wait_for` tool; `check` reports its current state without waiting. Inspect subagent artifacts rather than trusting its report alone. By default at most 4 run concurrently and nesting is capped at 3 levels; exceeding either rejects the spawn.
 
     - `action` (string, required): `spawn`, `check`, `message`, or `kill`.
     - `args` (object, required): Parameters for that action.

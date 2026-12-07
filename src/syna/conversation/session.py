@@ -352,8 +352,8 @@ def build_prompt(allegro: bool = False):
             '<result status="ok" saved_to="<tool outputs path>">',
         )
         prompt = prompt.replace(
-            "The main agent uses `/workspace/notes/progress.md`",
-            "The main agent uses a notes file under `.syna/` in the launch"
+            "Your notes go in `/workspace/notes/progress.md`",
+            "Your notes go in a notes file under `.syna/` in the launch"
             " directory (for example `notes/progress.md`)",
         )
         prompt = prompt.replace(
