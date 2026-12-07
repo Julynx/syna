@@ -360,13 +360,13 @@ def build_prompt(allegro: bool = False):
             '<result status="ok" saved_to="<tool outputs path>">',
         )
         prompt = prompt.replace(
-            "create `/workspace/notes/progress.md` and use it",
+            "create `/workspace/notes/progress.md` before you start working",
             "create a notes file under `.syna/` in the launch directory"
-            " (for example `notes/progress.md`) and use it",
+            " (for example `notes/progress.md`) before you start working",
         )
         prompt = prompt.replace(
-            "Your notes and the files in `/tool_outputs/` stay exact",
-            "Your notes and the session's tool-outputs files stay exact",
+            "Your notes and the files in `/tool_outputs/` stay complete",
+            "Your notes and the session's tool-outputs files stay complete",
         )
     elif shared_dir_entries():
         prompt = prompt.replace("{{POD_SHARED_PATH}}", POD_SHARED_DIR)

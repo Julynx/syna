@@ -304,7 +304,7 @@ def _reader_script(output_path: str, exit_path: str) -> str:
 
 def web_search(query: str):
     """
-    Search the web. Returns the top 10 results with title, description, and URL. Snippets can be outdated or out of context: visit the page before relying on a claim. To open a page, use the `browser` tool with the `visit` command.
+    Search the web. Returns the top 10 results with title, description, and URL. To open a page, use the `browser` tool with the `visit` command.
 
     - `query` (string, required): what to search for.
 
@@ -392,10 +392,10 @@ def browser(command: str, args: dict[str, Any]):
     * `press`: `key` (string, required), e.g. `Enter`, `Escape`, `Tab`, `ArrowDown`.
     * `scroll`: `direction` (`down`, `up`, `top`, or `bottom`), `amount` (fraction of viewport height, default 0.8). Returns the visible viewport.
     * `back`: no arguments.
-    * `read`: `ref` (integer; omit for the whole page), `max_chars` (integer). Full plain text, for when a view truncated something you need. Tables come back one line per row with cells separated by ` | `.
+    * `read`: `ref` (integer; omit for the whole page), `max_chars` (integer). Full plain text of the page or of a specific element. Tables come back one line per row with cells separated by ` | `.
     * `screenshot`: no arguments. Takes a screenshot of the current viewport, saves it into the pod, and returns its path. You may inspect it with `inspect_image` if you need to, and share it with `share_file` if the user wants to see it. Use it when the user asks for a screenshot or when a look at the page would help you debug a browser task.
 
-    Refs belong to the page state they came from; after navigation or large page changes, use refs from the newest output. Submitting forms that send, post, or buy something needs approval (see Protecting the user).
+    Refs belong to the page state they came from; after navigation or page changes, take a `snapshot` and use refs from the newest output. Submitting forms that send, post, or buy something needs approval (see Protecting the user).
 
     Example: browser(command="type", args={"ref": 7, "text": "debian 13 release notes", "submit": True})
     """
@@ -462,7 +462,7 @@ def read_file(file_path: str, start: int = 1, limit: int = 200):
     """
     Read a text file with line numbers. Prefer this to `cat`.
     - `file_path` (string, required): absolute path.
-    - `start` (integer, required): first line to read, counting from 1.
+    - `start` (integer, required): first line to read, counting from 1; past the file's end, the result is empty.
     - `limit` (integer, required): number of lines. Keep it small; in large files, find the relevant lines first with `grep -n`.
 
     The numbers shown are the file's real line numbers; use them with `edit_file`.
