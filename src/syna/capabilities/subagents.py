@@ -732,8 +732,7 @@ def check_subagent(
         header = (
             f"Subagent '{subagent_id}': running (nesting level"
             f" {record.level} of {max_depth}, runtime {runtime:.0f}s of a"
-            f" {subagent_runtime_cap_s(record)}s cap). To sleep until it"
-            " finishes, call the wait_for tool."
+            f" {subagent_runtime_cap_s(record)}s cap)."
         )
     elif record.state == "killed":
         header = (

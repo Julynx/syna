@@ -914,10 +914,12 @@ def parse_and_execute_tools(
                     permission_error = (
                         f"Permission denied by the user: {tool_name} was not run."
                     )
-            except InteractionError:
+            except InteractionError as exc:
                 permission_error = (
-                    "Permission required: no interactive user is attached, so"
-                    f" {tool_name} was not run."
+                    "Permission question could not be answered:"
+                    f" {exc} {tool_name} was not run; do not retry it"
+                    " unchanged. Continue without it, or tell the user the"
+                    " call needs approval."
                 )
             except InteractionCancelled:
                 raise ToolCancelled()

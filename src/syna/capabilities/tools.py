@@ -798,7 +798,7 @@ def _runtime_cap_argument(args: dict) -> tuple[int | None, str | None]:
 
 def process(action: str, args: dict):
     """
-    Run a command as a detached background process instead of using `execute_command` for long work. `spawn` returns immediately with a name. Continue other work, but use `check` or `wait_for` to collect every required outcome rather than relying on a completion notice. Before finishing, collect required results or report any intentionally running process.
+    Run a command as a detached background process instead of using `execute_command` for long work. `spawn` returns immediately with a name. While the process runs, continue other work. To sleep until it finishes, call the separate `wait_for` tool; `check` reports its current state without waiting. Before finishing, collect required results or report any intentionally running process.
 
     - `action` (string, required): `spawn`, `check`, or `kill`.
     - `args` (object, required): Parameters for that action.
@@ -885,7 +885,7 @@ def _check_process(process_id: str) -> str:
 
 def subagent(action: str, args: dict):
     """
-    Delegate independent, parallel-safe work to a background subagent. `spawn` returns immediately with a name. Subagents share the pod, so assign disjoint deliverable and notes paths to avoid races. They cannot ask the user or deliver files; the main agent handles questions, delivery, and verification of important results. Use `check` or `wait_for` to collect every required outcome rather than relying on a completion notice, and inspect subagent artifacts rather than trusting its report alone. By default at most 4 run concurrently and nesting is capped at 3 levels; exceeding either rejects the spawn.
+    Delegate independent, parallel-safe work to a background subagent. `spawn` returns immediately with a name. Subagents share the pod, so assign disjoint deliverable and notes paths to avoid races. They cannot ask the user or deliver files; the main agent handles questions, delivery, and verification of important results. While a subagent works, continue other work. To sleep until it finishes, call the separate `wait_for` tool; `check` reports its current state without waiting. Inspect subagent artifacts rather than trusting its report alone. By default at most 4 run concurrently and nesting is capped at 3 levels; exceeding either rejects the spawn.
 
     - `action` (string, required): `spawn`, `check`, `message`, or `kill`.
     - `args` (object, required): Parameters for that action.
@@ -949,7 +949,7 @@ def subagent(action: str, args: dict):
 
 def wait_for(name: str, max_wait_s: int | None = None):
     """
-    Wait until a named process or subagent finishes or the wait expires. Use only when no other useful work remains. A timeout leaves the work running; check it or wait again. Collect required outcomes before finishing rather than relying on a completion notice.
+    Sleep until a process or subagent spawned with the `process` or `subagent` tools finishes, or until the wait expires. Call it whenever nothing else useful remains while the background work runs. A timeout leaves the work running; call again to keep waiting, or check its output. Collect required outcomes before finishing rather than relying on a completion notice.
 
     - `name` (string, required): The spawned process or subagent name.
     - `max_wait_s` (integer, optional): Maximum seconds to wait; default 120, subject to the runtime cap.
@@ -998,15 +998,17 @@ def wait_for(name: str, max_wait_s: int | None = None):
                     f"'{name}' is still stopping after waiting"
                     f" {budget:.0f}s (total runtime {runtime:.0f}s). A"
                     " stop was already requested; it takes effect at the"
-                    " subagent's next pause. Wait again until it has fully"
-                    " stopped, check its current transcript (subagent check),"
-                    " or do other work meanwhile."
+                    " subagent's next pause. Call wait_for again to keep"
+                    " waiting until it has fully stopped, check its current"
+                    " transcript (subagent check), or do other work"
+                    " meanwhile."
                 )
             return (
                 f"'{name}' is still running after waiting {budget:.0f}s"
-                f" (total runtime {runtime:.0f}s). It keeps running. You can"
-                " wait again, check its current output (process check /"
-                " subagent check), or do other work meanwhile."
+                f" (total runtime {runtime:.0f}s). It keeps running. Call"
+                " wait_for again to keep waiting, check its output with"
+                " process check or subagent check, or do other work"
+                " meanwhile."
             )
         time.sleep(WAIT_FOR_POLL_INTERVAL_S)
         waited = True

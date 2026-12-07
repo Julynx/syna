@@ -200,7 +200,7 @@ def build_unparsed_tool_warning(reasons: list[str] | None = None) -> str:
         warning += f" The parser reported:{listed}"
     warning += (
         "\n\nEnsure tool arguments match the declared tool parameters."
-        " After repeated violations the task is ended and control returns to the user."
+        " After repeated violations the task is ended."
     )
     return warning
 
@@ -236,7 +236,7 @@ def build_sentinel_violation_warning() -> str:
         "Your reply contained reserved system channel sentinels."
         " Results and notices arrive through a separate channel that you"
         " cannot write. Provide clean messages only."
-        " After repeated violations the task is ended and control returns to the user."
+        " After repeated violations the task is ended."
     )
 
 
