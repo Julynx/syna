@@ -849,7 +849,8 @@ def process(action: str, args: dict):
     set_last_exit_code(1)
     return (
         f"ERROR: unknown process action '{action}'. Available actions:"
-        " check, kill, spawn"
+        " check, kill, spawn. To wait until the spawned process finishes,"
+        " call the wait_for tool."
     )
 
 
@@ -941,7 +942,8 @@ def subagent(action: str, args: dict):
     set_last_exit_code(1)
     return (
         f"ERROR: unknown subagent action '{action}'. Available actions:"
-        " spawn, check, message, kill"
+        " spawn, check, message, kill. To wait until the spawned subagent"
+        " finishes, call the wait_for tool."
     )
 
 

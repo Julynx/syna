@@ -961,7 +961,8 @@ def format_process_report(
     if state == "running":
         header = (
             f"Process '{proc.id}': running (runtime {runtime:.0f}s of a"
-            f" {process_runtime_cap_s(proc)}s cap)."
+            f" {process_runtime_cap_s(proc)}s cap). To sleep until it"
+            " finishes, call the wait_for tool."
         )
     else:
         code = state.split(":", 1)[1] if ":" in state else "?"

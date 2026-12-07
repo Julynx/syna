@@ -158,7 +158,8 @@ def test_unknown_action_errors_name_the_action():
         result = tool("pause", {})
         assert result == (
             f"ERROR: unknown {tool_name} action 'pause'. Available"
-            f" actions: {available_actions[tool_name]}"
+            f" actions: {available_actions[tool_name]}. To wait until the"
+            f" spawned {tool_name} finishes, call the wait_for tool."
         ), result
     print("PASS unknown actions are reported as actions")
 

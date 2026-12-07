@@ -522,7 +522,11 @@ def subagent_status_summary(record: SubagentRecord) -> str:
         return f"stopped by the {record.stopped_by or 'user'}"
     if record.end_reason == "error":
         return "ended with an error"
-    return "finished with a response"
+    return (
+        "finished with a response"
+        if record.response
+        else "finished without a final response"
+    )
 
 
 def subagent_completion_notice(record: SubagentRecord) -> str:
@@ -537,8 +541,13 @@ def subagent_completion_notice(record: SubagentRecord) -> str:
         outcome = f"was stopped by the {record.stopped_by or 'user'}"
     elif record.end_reason == "error":
         outcome = "ended with an internal error"
-    else:
+    elif record.response:
         outcome = "finished with a response"
+    else:
+        outcome = (
+            "finished without producing a final response; its artifacts,"
+            " if any, are in its directory"
+        )
     pod_dir = f"{SUBAGENT_DIR_ROOT}/{record.id}"
     location = "in the pod"
     if is_unleashed():
@@ -723,7 +732,8 @@ def check_subagent(
         header = (
             f"Subagent '{subagent_id}': running (nesting level"
             f" {record.level} of {max_depth}, runtime {runtime:.0f}s of a"
-            f" {subagent_runtime_cap_s(record)}s cap)."
+            f" {subagent_runtime_cap_s(record)}s cap). To sleep until it"
+            " finishes, call the wait_for tool."
         )
     elif record.state == "killed":
         header = (
@@ -736,10 +746,18 @@ def check_subagent(
             f" after {runtime:.0f}s."
         )
     else:
-        header = (
-            f"Subagent '{subagent_id}': finished with a response after"
-            f" {runtime:.0f}s (nesting level {record.level} of {max_depth})."
-        )
+        if record.response:
+            header = (
+                f"Subagent '{subagent_id}': finished with a response after"
+                f" {runtime:.0f}s (nesting level {record.level} of"
+                f" {max_depth})."
+            )
+        else:
+            header = (
+                f"Subagent '{subagent_id}': finished without producing a"
+                f" final response after {runtime:.0f}s (nesting level"
+                f" {record.level} of {max_depth})."
+            )
     sections = [header]
     tail = (
         _dump_messages_tail(record.dump_host_path)

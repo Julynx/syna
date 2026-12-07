@@ -1906,14 +1906,20 @@ class AgentSession:
             self._nudge_on_repeated_thinks(outcome.think_signatures, repeated_thinks)
 
     def _nudge_on_repeated_calls(self, outputs: list[dict], counts: dict[str, int]):
-        """Warn once when identical calls repeat within the same turn."""
+        """Warn when identical calls repeat within the same turn.
+
+        Fires at the third identical call and again every tenth: a Worlds
+        benchmark run polled a background process 99 times and ignored the
+        one-time warning, so the reminder must recur with a firmer text.
+        """
         for result in outputs:
             if result["name"] == "think" or result.get("error"):
                 continue
             signature = result["signature"]
             counts[signature] = counts.get(signature, 0) + 1
-            if counts[signature] == REPEATED_CALL_LIMIT:
-                short_signature = signature[:160]
+            count = counts[signature]
+            short_signature = signature[:160]
+            if count == REPEATED_CALL_LIMIT:
                 self._append_harness_notice(
                     "You have made this identical call"
                     f" {REPEATED_CALL_LIMIT} times: {short_signature}."
@@ -1921,6 +1927,15 @@ class AgentSession:
                     " call if you need something different, or continue"
                     " with other work.",
                     "Repeated identical call detected.",
+                )
+            elif count > REPEATED_CALL_LIMIT and count % 10 == 0:
+                self._append_harness_notice(
+                    f"You have now made this identical call {count} times:"
+                    f" {short_signature}. Stop repeating it. To wait for a"
+                    " background job, use the wait_for tool; if the result"
+                    " is not coming, change approach or report."
+                    " Repeating it is wasting your step budget.",
+                    "Repeated identical call detected again.",
                 )
 
     def _nudge_on_repeated_thinks(self, signatures: list[str], counts: dict[str, int]):
