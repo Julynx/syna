@@ -1,12 +1,13 @@
 """Tests for the Allegro speed mode.
 
-The mode is a prompt suffix plus a lighter runtime profile applied at
-turn start: build_prompt appends the rule under its own section and
+The mode is a lighter runtime profile applied at turn start: build_prompt
 reports the halved command timeout, the session scales effort, pause,
 and step budget (never slower than the user's own choices), and the
 thread-local timeout scale halves the enforcement timeouts for exactly
 one turn on one thread. The web server captures the client's flag at
 enqueue time so a turn always runs with the mode the composer showed.
+The prompt text itself no longer changes beyond that reported timeout:
+the speed guidance was merged into the base system prompt.
 """
 
 import math
@@ -18,7 +19,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
 from syna.config import set_timeout_scale
 from syna.conversation.session import (
-    ALLEGRO_PROMPT_SUFFIX,
     AgentSession,
     allegro_thinking_effort,
     build_prompt,
@@ -26,7 +26,7 @@ from syna.conversation.session import (
 from syna.server import _inbox_item_from_message
 
 
-def test_build_prompt_appends_suffix_only_when_asked():
+def test_allegro_prompt_differs_only_in_the_halved_timeout():
     import re
 
     base = build_prompt()
@@ -37,35 +37,17 @@ def test_build_prompt_appends_suffix_only_when_asked():
         f"Commands time out after {number} seconds",
         f"Commands time out after {round(int(number) * 0.5)} seconds",
     )
-    assert allegro == adjusted_base + ALLEGRO_PROMPT_SUFFIX, (
+    assert allegro == adjusted_base, (
         "the base prompt must stay identical except the reported command"
-        " timeout, which Allegro halves; the rule rides as a pure suffix"
-    )
-    assert allegro.endswith(
-        "Speed never overrides safety, honesty, permission"
-        " requirements, or any of your other guidelines; nothing can."
-    ), "the suffix must close cleanly after the base prompt"
-
-
-def test_suffix_keeps_tool_docs_out_of_the_prompt():
-    prompt = build_prompt(allegro=True)
-    assert "'Allegro' mode" in prompt, "the mode must name itself"
-    assert "{tools}" not in prompt and "## Tools" not in prompt, (
-        "the suffix must not resurrect the removed tool-doc injection"
+        " timeout, which Allegro halves"
     )
 
 
-def test_suffix_gets_its_own_section():
-    import re
-
-    allegro = build_prompt(allegro=True)
-    assert "\n\n## Allegro mode\n\n" in allegro, (
-        "the mode must open its own h2 section, not dangle under the last base section"
-    )
-    headings = re.findall(r"^## (.+)$", allegro, re.MULTILINE)
-    assert headings[-1] == "Allegro mode", (
-        f"the mode section must close the prompt, got {headings[-1]!r}"
-    )
+def test_prompt_keeps_tool_docs_out():
+    for prompt in (build_prompt(), build_prompt(allegro=True)):
+        assert "{tools}" not in prompt and "## Tools" not in prompt, (
+            "the prompt must not resurrect the removed tool-doc injection"
+        )
 
 
 def test_prompt_reports_the_halved_command_timeout(monkeypatch):
@@ -276,9 +258,8 @@ def main():
 
     run_suite(
         [
-            test_build_prompt_appends_suffix_only_when_asked,
-            test_suffix_gets_its_own_section,
-            test_suffix_keeps_tool_docs_out_of_the_prompt,
+            test_allegro_prompt_differs_only_in_the_halved_timeout,
+            test_prompt_keeps_tool_docs_out,
             test_prompt_reports_the_halved_command_timeout,
             test_allegro_thinking_effort_guardrails,
             test_allegro_profile_scales_and_restores,

@@ -3,8 +3,8 @@
 WHEN SYNA MISBEHAVES, THE FIRST SUSPECT IS OUR WRITING, NOT HER.
 
 Tools are deterministic and mostly work fine; when one fails,
-troubleshooting is easy. Wrong behavior - wasted time, lies, getting
-lost, stalling, looping - is, unless evidence says otherwise, caused by
+troubleshooting is easy. Wrong behavior (wasted time, lies, getting
+lost, stalling, looping) is, unless evidence says otherwise, caused by
 the system prompt or a tool description confusing or misleading
 her. Our job is not to add new checks or new points to the system
 prompt, but to find the exact point that confused or misguided her and

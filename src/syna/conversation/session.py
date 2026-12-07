@@ -120,28 +120,6 @@ STEP_BUDGET_OUT_NOTICE = (
 # shared directory is empty or absent.
 SHARED_BULLET_PATTERN = re.compile(r"^- \{\{POD_SHARED_PATH\}\}.*\n", re.MULTILINE)
 
-ALLEGRO_PROMPT_SUFFIX = (
-    "\n\n## Allegro mode\n\n"
-    "You are currently operating in 'Allegro' mode:\n"
-    "- Finish this task as fast and token-lean as possible without compromising"
-    " reliability.\n"
-    "- Stick to what was asked and whatever it strictly requires; skip unrequested"
-    " features, polish, refactors, and side investigations.\n"
-    "- Gather only the information the task needs. Prefer targeted reads over"
-    " whole-file dumps, and don't re-read what you already have.\n"
-    "- Batch independent tool calls in one step. When the task is parallelizable and"
-    " large enough that parallel savings exceed spawn and merge costs, split it"
-    " into 2-4 non-overlapping sub-tasks, then solve it concurrently using the subagent"
-    " tool.\n"
-    "- Verify when an error would be costly or hard to notice, using the cheapest "
-    "check that would catch it. Report something as verified only if you verified it.\n"
-    "- Skip preamble and narration. Keep reasoning and the final report brief,"
-    " outcome first.\n\n"
-    "Explicit user instructions on depth or format override these defaults.\n\n"
-    "Speed never overrides safety, honesty, permission requirements, or any of"
-    " your other guidelines; nothing can."
-)
-
 VALID_THINKING_EFFORTS = ("none", "minimal", "low", "medium", "high", "xhigh", "max")
 
 _EFFORT_ORDER = {effort: index for index, effort in enumerate(VALID_THINKING_EFFORTS)}
@@ -259,12 +237,10 @@ def build_prompt(allegro: bool = False):
     (get_tool_definitions); it is deliberately not duplicated here.
     In unleashed mode, `host_runtime_prompt.md` replaces the container
     runtime instructions, and the intro and remaining wording move from
-    pod to host. With allegro, the speed-priority rule is appended under
-    its own `## Allegro mode` h2 section, and the configured command
-    timeout is reported halved. Runtime enforcement applies its own
-    bounds. The shared-directory Environment bullet only exists when the
-    user has shared content: an empty or absent directory drops the whole
-    line.
+    pod to host. With allegro, the configured command timeout is
+    reported halved. Runtime enforcement applies its own bounds.
+    The shared-directory Environment bullet only exists when the user has
+    shared content: an empty or absent directory drops the whole line.
     """
     prompt = read_asset_text("prompt.md")
     command_timeout_s = load_command_timeout_s()
@@ -366,8 +342,6 @@ def build_prompt(allegro: bool = False):
         prompt = prompt.replace("{{POD_SHARED_PATH}}", POD_SHARED_DIR)
     else:
         prompt = SHARED_BULLET_PATTERN.sub("", prompt)
-    if allegro:
-        prompt += ALLEGRO_PROMPT_SUFFIX
     return prompt
 
 
