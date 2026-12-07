@@ -931,13 +931,19 @@ def test_session_cancel_mid_batch_closes_tool_group():
     print("PASS cancellation mid-batch leaves a fully answered tool group")
 
 
-def test_session_internal_batch_error_closes_tool_group():
+def test_session_listener_bug_does_not_kill_the_turn():
+    """A broken event listener is diagnostics trouble, not a task failure.
+
+    The listener crash is logged with its traceback and the batch keeps
+    running: an observer bug once killed a 30-minute benchmark run at its
+    first web_search because a console print raised UnicodeEncodeError.
+    """
     session = _make_session()
     events = []
     session.on_event = events.append
 
     reply = _make_tool_call("smoke_tool", {"label": "valid"})
-    session.client = FakeChat([reply])
+    session.client = FakeChat([reply, REPLY_FINAL])
     original = session._on_tool_event
 
     def exploding_hook(*args, **kwargs):
@@ -950,13 +956,12 @@ def test_session_internal_batch_error_closes_tool_group():
         session._on_tool_event = original
 
     tool_messages = [m for m in session.messages if m["role"] == "tool"]
-    assert len(tool_messages) == 1, "the unanswered call must be closed"
-    assert tool_messages[0]["tool_call_id"] == "call_1"
-    assert any(
-        e["type"] == "error" and "Tool batch execution failed" in e["text"]
-        for e in events
+    assert len(tool_messages) == 1, "the call must have run despite the listener"
+    assert "ran: valid" in tool_messages[0]["content"]
+    assert any(e["type"] == "model_message" for e in events), (
+        "the turn must reach its final answer"
     )
-    print("PASS internal batch errors close the tool group before ending the turn")
+    print("PASS a broken event listener is logged and the turn completes")
 
 
 def test_session_lone_think_is_accepted_and_persists():
@@ -1029,7 +1034,7 @@ def main():
         test_session_repeated_identical_calls_get_nudge()
         test_session_lone_think_is_accepted_and_persists()
         test_session_cancel_mid_batch_closes_tool_group()
-        test_session_internal_batch_error_closes_tool_group()
+        test_session_listener_bug_does_not_kill_the_turn()
         print("ALL TOOL FEEDBACK TESTS PASSED")
     finally:
         TOOL_REGISTRY.pop("smoke_tool", None)

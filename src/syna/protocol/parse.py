@@ -51,6 +51,7 @@ from ..config import (
     load_output_limit_chars,
     load_tool_call_timeout_s,
 )
+from ..ask_utils import ReplyRejected, TurnCancelled, ask_question
 from ..interaction import (
     InteractionCancelled,
     InteractionError,
@@ -665,8 +666,15 @@ def parse_and_execute_tools(
     def emit(
         status, name, call_signature, output=None, raw="", arguments=None, **extra
     ):
-        """Forward one tool progress event to the session's listener."""
-        if on_tool_event is not None:
+        """Forward one tool progress event to the session's listener.
+
+        The listener is host-side diagnostics (UI, logs, runners). A bug in
+        it must never fail the tool batch, so callback exceptions are logged
+        with a traceback and the turn continues.
+        """
+        if on_tool_event is None:
+            return
+        try:
             on_tool_event(
                 status,
                 name,
@@ -675,6 +683,14 @@ def parse_and_execute_tools(
                 raw=raw,
                 arguments=arguments,
                 **extra,
+            )
+        except (ToolCancelled, TurnCancelled):
+            raise
+        except Exception:
+            get_logger().exception(
+                "Tool event listener raised on %s/%s; the turn continues.",
+                name,
+                status,
             )
 
     for position, raw_call in enumerate(tool_calls, start=1):

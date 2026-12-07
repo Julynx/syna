@@ -2403,7 +2403,21 @@ class AgentSession:
             raise TurnCancelled
 
     def _emit(self, event):
-        self.on_event(event)
+        """Deliver one session event to the host-side listener.
+
+        The listener is diagnostics, not the task: a callback bug is logged
+        loudly and the turn continues instead of dying mid-batch. Cancellation
+        exceptions are control flow and pass through untouched.
+        """
+        try:
+            self.on_event(event)
+        except (ToolCancelled, TurnCancelled):
+            raise
+        except Exception:
+            get_logger().exception(
+                "Session event listener raised on %s; the turn continues.",
+                event.get("type"),
+            )
 
     def _require_model(self):
         model = get_env().get("MODEL") or DEFAULT_MODEL

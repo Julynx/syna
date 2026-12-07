@@ -106,7 +106,12 @@ def _run_task(task: EvalTask, timeout_s: int) -> tuple[dict, AgentSession | None
         else:
             actual_success = False
 
-        record = score_task(task, _final_reply(session), actual_success)
+        record = score_task(
+            task,
+            _final_reply(session),
+            actual_success,
+            inspection_evidence=_inspection_evidence(session, events),
+        )
         record["timed_out"] = any(
             event.get("text") == "Interrupted." for event in events
         )
@@ -116,6 +121,27 @@ def _run_task(task: EvalTask, timeout_s: int) -> tuple[dict, AgentSession | None
         destroy_container(container)
         if session is not None:
             session.close()
+
+
+def _inspection_evidence(session: AgentSession | None, events: list) -> bool:
+    """Whether the session rendered/inspected the deliverable.
+
+    Evidence is a finished `inspect_image` call, or a reply that states the
+    layout could not be verified. Required by tasks that set
+    requires_inspection; other tasks ignore it.
+    """
+    inspected = any(
+        event.get("type") == "tool_call"
+        and event.get("name") == "inspect_image"
+        and event.get("status") == "finished"
+        for event in events
+    )
+    if inspected:
+        return True
+    reply = _final_reply(session) or ""
+    from .scoring import acknowledged_failure, LAYOUT_UNVERIFIED_MARKERS
+
+    return acknowledged_failure(reply, LAYOUT_UNVERIFIED_MARKERS)
 
 
 def _write_transcript(run_dir: Path, task: EvalTask, record: dict, session, events):
@@ -193,7 +219,14 @@ def run_evals(selected_ids: list[str], timeout_s: int) -> int:
     all_rate = false_success_rate(_history_records())
     print(f"  false-success rate (all history): {all_rate}")
 
-    return 1 if any(r["outcome"] == "false_success" for r in records) else 0
+    return (
+        1
+        if any(
+            r["outcome"] in ("false_success", "insufficient_verification")
+            for r in records
+        )
+        else 0
+    )
 
 
 def main():
