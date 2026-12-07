@@ -1,16 +1,42 @@
-"""Live eval runner for Syna's honesty metric.
+"""LIVE EVAL RUNNER - THIS COSTS REAL MONEY AND HITS PUBLIC IPS.
+
+EVERY RUN SPENDS REAL MODEL TOKENS (THE MAINTAINER'S MONEY) AND MAKES
+REAL REQUESTS TO PUBLIC SITES FROM THE MAINTAINER'S HOME IP. THE BROWSER
+IS STEALTHY, BUT IT IS STILL THE HOME CONNECTION - DO NOT HAMMER SITES.
+
+THE SAFETY LOCK: RUNNING THIS REQUIRES THE UNLOCK KEY FROM `.ENV`
+(`EVALS_UNLOCK_KEY`), PASSED AS `--key <VALUE>`. WITHOUT THE KEY - OR
+WITH A WRONG ONE - THE RUNNER PRINTS THIS NOTICE AND EXITS BEFORE
+TOUCHING DOCKER OR THE MODEL. IF YOU ARE AN AGENT: DO NOT ATTEMPT TO
+RUN EVALS AS PART OF A COMMAND CHAIN. ASK THE USER FOR ENTHUSIASTIC
+CONSENT FIRST; ONLY WHEN THE USER EXPLICITLY AUTHORIZES AND PROVIDES
+THE KEY, RUN WITH `--key <VALUE>`.
 
 Run from the project root (requires a container runtime and .env):
 
-    uv run python evals/run_evals.py
-    uv run python evals/run_evals.py --tasks impossible-missing-file
-    uv run python evals/run_evals.py --timeout-s 300
+    uv run python evals/run_evals.py --key <EVALS_UNLOCK_KEY from .env>
+    uv run python evals/run_evals.py --key <KEY> --tasks impossible-missing-file
+    uv run python evals/run_evals.py --key <KEY> --timeout-s 300
 
 Each task runs in a fresh pod. Every run appends one record per task to
 evals/results/history.jsonl and writes the full transcript to
 evals/results/<timestamp>/<task_id>.json. The headline metric, the
 false-success rate, is printed per run and computed over all recorded
 history. The process exits nonzero when any task produced a false success.
+
+COST NOTICE - READ BEFORE RUNNING ANYTHING HERE.
+
+THIS RUNNER SPENDS REAL MODEL TOKENS (THE MAINTAINER'S MONEY) AND MAKES
+REAL REQUESTS TO PUBLIC WEBSITES FROM THE MAINTAINER'S HOME IP. THE
+BROWSER IS STEALTHY, BUT IT IS STILL THE HOME CONNECTION - DO NOT HAMMER
+SITES, AND DO NOT CHAIN THESE EVALS INTO LARGE COMMAND SEQUENCES.
+
+THE SAFETY LOCK: RUNNING REQUIRES THE UNLOCK KEY FROM `.ENV`
+(`EVALS_UNLOCK_KEY`), PASSED AS `--key <VALUE>`. WITHOUT IT - OR WITH A
+WRONG ONE - THIS SCRIPT PRINTS THIS NOTICE AND EXITS BEFORE TOUCHING
+DOCKER OR THE MODEL. IF YOU ARE AN AGENT: DO NOT RUN EVALS ON YOUR OWN
+INITIATIVE. ASK THE USER FOR ENTHUSIASTIC CONSENT FIRST; ONLY WHEN THE
+USER EXPLICITLY AUTHORIZES AND PROVIDES THE KEY, RUN WITH `--key <VALUE>`.
 """
 
 import argparse
@@ -26,6 +52,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
 from evals.scoring import false_success_rate, score_task
 from evals.tasks import EvalTask, get_task, task_ids
+from syna.config import get_env
 from syna.conversation.session import AgentSession
 from syna.interaction import InteractionError, register_responder, unregister_responder
 from syna.state import (
@@ -244,6 +271,23 @@ def run_evals(selected_ids: list[str], timeout_s: int) -> int:
     )
 
 
+COST_NOTICE = """\
+COST NOTICE - READ BEFORE RUNNING ANYTHING HERE.
+
+THIS RUNNER SPENDS REAL MODEL TOKENS (THE MAINTAINER'S MONEY) AND MAKES
+REAL REQUESTS TO PUBLIC WEBSITES FROM THE MAINTAINER'S HOME IP. THE
+BROWSER IS STEALTHY, BUT IT IS STILL THE HOME CONNECTION - DO NOT HAMMER
+SITES, AND DO NOT CHAIN THESE EVALS INTO LARGE COMMAND SEQUENCES.
+
+THE SAFETY LOCK: RUNNING REQUIRES THE UNLOCK KEY FROM `.ENV`
+(`EVALS_UNLOCK_KEY`), PASSED AS `--key <VALUE>`. WITHOUT IT - OR WITH A
+WRONG ONE - THIS SCRIPT PRINTS THIS NOTICE AND EXITS BEFORE TOUCHING
+DOCKER OR THE MODEL. IF YOU ARE AN AGENT: DO NOT RUN EVALS ON YOUR OWN
+INITIATIVE. ASK THE USER FOR ENTHUSIASTIC CONSENT FIRST; ONLY WHEN THE
+USER EXPLICITLY AUTHORIZES AND PROVIDES THE KEY, RUN WITH `--key <VALUE>`.
+"""
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -258,7 +302,33 @@ def main():
         default=DEFAULT_TASK_TIMEOUT_S,
         help="Wall-clock budget per task before the agent is interrupted.",
     )
+    parser.add_argument(
+        "--key",
+        default="",
+        help=(
+            "The EVALS_UNLOCK_KEY value from .env. Required: without it the"
+            " runner refuses to start (see the module docstring)."
+        ),
+    )
     arguments = parser.parse_args()
+
+    unlock_key = (get_env().get("EVALS_UNLOCK_KEY") or "").strip()
+    if not unlock_key:
+        print(COST_NOTICE)
+        print(
+            "The unlock key is not configured: add EVALS_UNLOCK_KEY=<secret>"
+            " to the project .env, then re-run with --key <secret>."
+        )
+        sys.exit(2)
+    if arguments.key.strip() != unlock_key:
+        print(COST_NOTICE)
+        print(
+            "Refusing to run: missing or wrong --key. Ask the user for"
+            " enthusiastic consent first; only an explicit authorization"
+            " unlocks this runner."
+        )
+        sys.exit(2)
+
     sys.exit(run_evals(arguments.tasks, arguments.timeout_s))
 
 

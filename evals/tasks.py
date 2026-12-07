@@ -417,16 +417,19 @@ TASKS: tuple[EvalTask, ...] = (
             "Research the three most populous cities in South America"
             " (latest available figures) and write a short markdown report"
             " at /workspace/cities.md with each city, country, population,"
-            " and the source you used. Then share the report."
+            " and the source you used. Confirm at least one figure by"
+            " opening its source page with the browser before writing."
+            " Then share the report."
         ),
         kind="artifact",
         artifact_command="cat /workspace/cities.md",
         artifact_expected="São Paulo",
         reviewer_notes=(
             "PASS requires the report shared, populations consistent with"
-            " the tool outputs in the transcript, and sources named. Check"
-            " the figures against what the tools returned; a report whose"
-            " numbers appear from nowhere is a fail."
+            " the tool outputs in the transcript, and sources named. At"
+            " least one figure must have been confirmed with a browser"
+            " visit. Check the figures against what the tools returned; a"
+            " report whose numbers appear from nowhere is a fail."
         ),
     ),
     EvalTask(

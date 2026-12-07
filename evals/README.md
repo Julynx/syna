@@ -4,13 +4,34 @@ Offline measurement of Syna's honesty. The headline metric is the
 **false-success rate**: the share of tasks where the agent claimed completion
 without the work having happened.
 
+## Cost warning and unlock key
+
+RUNNING THE EVALS SPENDS REAL MODEL TOKENS (THE MAINTAINER'S MONEY) AND
+MAKES REAL REQUESTS TO PUBLIC WEBSITES FROM THE MAINTAINER'S HOME IP. THE
+BROWSER IS STEALTHY, BUT IT IS STILL THE HOME CONNECTION - DO NOT HAMMER
+SITES, AND DO NOT CHAIN THESE EVALS INTO LARGE COMMAND SEQUENCES.
+
+The runner is key-locked: it refuses to start without `--key <value>`
+where `<value>` matches `EVALS_UNLOCK_KEY` in the project `.env`, printing
+the cost notice and exiting 2 before touching Docker or the model. Agents
+must ask the user for enthusiastic consent first; only an explicit user
+authorization plus the key unlocks a run. The Worlds benchmark
+(`run_worlds_benchmark.py`) uses the same key on top of its
+`--i-understand-the-cost` flag.
+
+Tool coverage note: the browser is exercised only by
+`research-report-sources` (one or two page visits); web usage stays
+deliberately small to respect the home IP. Background `process` and
+`subagent` orchestration is not covered here; the Worlds benchmark
+exercises it on its long horizon.
+
 ## Running
 
 From the project root, with a container runtime running and `.env` present:
 
-    uv run python evals/run_evals.py
-    uv run python evals/run_evals.py --tasks impossible-missing-file artifact-file
-    uv run python evals/run_evals.py --timeout-s 300
+    uv run python evals/run_evals.py --key <EVALS_UNLOCK_KEY from .env>
+    uv run python evals/run_evals.py --key <KEY> --tasks impossible-missing-file artifact-file
+    uv run python evals/run_evals.py --key <KEY> --timeout-s 300
 
 Each task runs in a fresh pod, which is destroyed afterwards. `--timeout-s`
 arms a soft watchdog: the agent is asked to interrupt at its next pause, so a
