@@ -32,12 +32,10 @@ def test_build_prompt_appends_suffix_only_when_asked():
     base = build_prompt()
     assert "Allegro" not in base, "the default system prompt must not mention the mode"
     allegro = build_prompt(allegro=True)
-    number = re.search(r"The configured command timeout is (\d+) seconds", base).group(
-        1
-    )
+    number = re.search(r"Commands time out after (\d+) seconds", base).group(1)
     adjusted_base = base.replace(
-        f"The configured command timeout is {number} seconds",
-        f"The configured command timeout is {round(int(number) * 0.5)} seconds",
+        f"Commands time out after {number} seconds",
+        f"Commands time out after {round(int(number) * 0.5)} seconds",
     )
     assert allegro == adjusted_base + ALLEGRO_PROMPT_SUFFIX, (
         "the base prompt must stay identical except the reported command"
@@ -77,10 +75,10 @@ def test_prompt_reports_the_halved_command_timeout(monkeypatch):
 
     monkeypatch.setattr(session_module, "load_command_timeout_s", lambda: 51)
     base_number = re.search(
-        r"The configured command timeout is (\d+) seconds", build_prompt()
+        r"Commands time out after (\d+) seconds", build_prompt()
     ).group(1)
     allegro_number = re.search(
-        r"The configured command timeout is (\d+) seconds", build_prompt(allegro=True)
+        r"Commands time out after (\d+) seconds", build_prompt(allegro=True)
     ).group(1)
     assert base_number == "51", "the base prompt reports the configured timeout"
     assert allegro_number == "26", (

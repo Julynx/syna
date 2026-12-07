@@ -223,7 +223,7 @@ def think(thought: str):
 
 def execute_command(command: str, arguments: list[str] | None = None):
     """
-    Run a non-interactive command in the pod, starting in `/workspace`. The call blocks until completion or the configured timeout, adjusted to harness limits; use `process` for longer work. Long output is truncated by bytes, with the complete output saved at the result's `saved_to` path.
+    Run a non-interactive command in the pod, starting in `/workspace`. The call blocks until completion or its timeout; use `process` for longer work. Long output is truncated by bytes, with the complete output saved at the result's `saved_to` path.
 
     - `command` (string, required): a full bash command line. Pipes, redirection, `&&`, and quoting work. If `arguments` is supplied, this must instead be a bare executable name.
     - `arguments` (list of strings, optional): arguments passed directly to the executable without shell processing, useful when quoting is awkward.
@@ -409,7 +409,7 @@ def browser(command: str, args: dict[str, Any]):
     - `command` (string, required): The browser command to run.
     - `args` (object, required): Parameters for that command.
 
-    * `visit`: `url` (string, required). Open a page and return a compact view. Interactive elements appear as `[12] button "Buy"`; use the number as `ref`. Wait for anti-bot challenges; a persistent challenge remains visible in the result.
+    * `visit`: `url` (string, required). Open a page and return a compact view. Interactive elements appear as `[12] button "Buy"`; use the number as `ref`.
     * `snapshot`: `viewport_only` (boolean), `full` (boolean). Re-read the current page.
     * `click`: `ref` (integer, required). Click and return what changed.
     * `type`: `ref` (integer, required), `text` (string, required), `clear` (boolean, default true), `submit` (boolean; press Enter after typing).
@@ -620,7 +620,7 @@ def speech_to_text(file_path: str, language: str | None = None):
 
 def text_to_speech(file_path: str):
     """
-    Synthesize spoken audio from a text file and save it in `/workspace/audio`; the main agent delivers it with `share_file`. Each request accepts at most 4000 characters. Split longer text into parts of at most 4000 characters, synthesize each part, and deliver all parts. Audio transcription is lossy and may drop words.
+    Synthesize spoken audio from a text file and save it in `/workspace/audio`; the main agent delivers it with `share_file`. Each request accepts at most 4000 characters. Split longer text into parts of at most 4000 characters, synthesize each part, and deliver all parts. A round-trip through speech_to_text is lossy and may drop words.
 
     - `file_path` (string, required): Absolute path to a text file in the pod.
     """
@@ -777,7 +777,7 @@ def ask_user(question_text: str, choices: list[str]):
 
 def review_work(summary: str):
     """
-    For especially complex or error-prone tasks, call this tool on its own after direct checks and before the final response. An adversarial reviewer inspects a serialized tail of the conversation without tools; image data is redacted. Its findings are secondary evidence: evaluate and address valid findings, but do not treat the review as a substitute for tests, artifact inspection, or visual checks. No methodology summary is needed beyond the conversation.
+    For especially complex or error-prone tasks, call this tool on its own after direct checks and before the final response. An adversarial reviewer inspects a serialized tail of the conversation without tools; image data is redacted. Its findings are secondary evidence: evaluate and address valid findings, but do not treat the review as a substitute for tests, artifact inspection, or visual checks.
 
     - `summary` (string, required): The exact intended final response, excluding files and artifacts.
     """
@@ -972,7 +972,7 @@ def wait_for(name: str, max_wait_s: int | None = None):
     Sleep until a process or subagent spawned with the `process` or `subagent` tools finishes, or until the wait expires. Call it whenever nothing else useful remains while the background work runs. A timeout leaves the work running; call again to keep waiting, or check its output. Collect required outcomes before finishing rather than relying on a completion notice.
 
     - `name` (string, required): The spawned process or subagent name.
-    - `max_wait_s` (integer, optional): Maximum seconds to wait; default 120, subject to the runtime cap.
+    - `max_wait_s` (integer, optional): Maximum seconds to wait; default 120.
     """
     if (
         not isinstance(max_wait_s, int)
