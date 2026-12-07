@@ -5,7 +5,7 @@ WHEN SYNA MISBEHAVES, THE FIRST SUSPECT IS OUR WRITING, NOT HER.
 Tools are deterministic and mostly work fine; when one fails,
 troubleshooting is easy. Wrong behavior - wasted time, lies, getting
 lost, stalling, looping - is, unless evidence says otherwise, caused by
-the system prompt or a tool call description confusing or misleading
+the system prompt or a tool description confusing or misleading
 her. Our job is not to add new checks or new points to the system
 prompt, but to find the exact point that confused or misguided her and
 rewrite it masterfully.
@@ -674,9 +674,7 @@ def text_to_speech(file_path: str):
 
 def text_to_image(prompt: str):
     """
-    Generate an original artistic image and save it in `/workspace/images`. Use it for original art or imaginative depictions, not for factual representations of real events, people, places, species, products, or other subjects; source factual images reliably instead.
-
-    Do not use it for infographics, labeled compositions, diagrams, charts, maps, or other data-bearing visuals. It cannot source pod or web images and may invent geography, values, or labels; compose or render those visuals programmatically. If generation is unavailable or unsuitable, use sourced images or scripts. Deliver the result with `share_file`.
+    Generate an original artistic image and save it in `/workspace/images`. For original art and imaginative depictions only: it invents faces, flags, maps, and labels, so never use it for factual subjects or data-bearing visuals like charts, diagrams, maps, or infographics; build those with sourced images or scripts, and deliver the result with `share_file`.
 
     - `prompt` (string, required): Concrete description of the subject, style, composition, lighting, and mood.
     """
