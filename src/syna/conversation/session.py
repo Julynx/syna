@@ -253,16 +253,18 @@ CANCEL_NOTICES = {
 
 
 def build_prompt(allegro: bool = False):
-    """Build the system prompt with date and limits filled in.
+    """Build the system prompt with the date and configured command timeout.
 
     Tool documentation lives only in the request's tool schemas
     (get_tool_definitions); it is deliberately not duplicated here.
-    With allegro, the speed-priority rule is appended under its own
-    `## Allegro mode` h2 section, and the command timeout is reported
-    halved, the same value the enforcement layer uses while the
-    Allegro scale is active. The shared-directory Environment bullet
-    only exists when the user actually has shared content: an empty or
-    absent directory drops the whole line.
+    In unleashed mode, `host_runtime_prompt.md` replaces the container
+    runtime instructions, and the intro and remaining wording move from
+    pod to host. With allegro, the speed-priority rule is appended under
+    its own `## Allegro mode` h2 section, and the configured command
+    timeout is reported halved. Runtime enforcement applies its own
+    bounds. The shared-directory Environment bullet only exists when the
+    user has shared content: an empty or absent directory drops the whole
+    line.
     """
     prompt = read_asset_text("prompt.md")
     command_timeout_s = load_command_timeout_s()
@@ -270,40 +272,37 @@ def build_prompt(allegro: bool = False):
         command_timeout_s = scale_seconds(command_timeout_s, ALLEGRO_TIMEOUT_SCALE)
     prompt = prompt.replace("{{CURRENT_DATE}}", date.today().isoformat())
     prompt = prompt.replace("{{COMMAND_TIMEOUT}}", str(command_timeout_s))
-    prompt = prompt.replace("{{OUTPUT_LIMIT}}", str(load_output_limit_chars()))
     prompt = prompt.replace("{{MAX_TOOL_CALLS}}", str(load_max_tool_calls_per_reply()))
     if is_unleashed():
-        introduction = (
-            "You are Syna (she/her), an autonomous AI agent working directly"
-            " on the host computer with a shell, internet access, a web browser,"
-            " and file tools. Users give you tasks that can take many steps:"
-            " research, coding, data processing, building documents. You carry"
-            " them out on your own, and deliver the results through your final"
-            " answer and the files you share with `share_file`."
-        )
-        prompt = prompt.replace(
-            "You are Syna (she/her), an autonomous AI agent working inside a"
+        container_introduction = (
+            "You are Syna (she/her), an AI agent working inside a"
             ' Debian container (the "pod") with a shell, internet access, a'
-            " web browser, and file tools. Users give you tasks that can take"
-            " many steps: research, coding, data processing, building"
-            " documents. You carry them out on your own, and deliver the"
-            " results through your final answer and the files you share with"
-            " `share_file`.",
-            introduction,
+            " web browser, and file tools. Work autonomously within the"
+            " user's authorization on research, coding, data processing,"
+            " document creation, and other tasks."
+        )
+        host_introduction = (
+            "You are Syna (she/her), an AI agent working directly on the"
+            " host computer with a shell, internet access, a web browser,"
+            " and file tools. Work autonomously within the user's"
+            " authorization on research, coding, data processing, document"
+            " creation, and other tasks."
+        )
+        if container_introduction not in prompt:
+            raise RuntimeError(
+                "prompt.md's introduction no longer matches"
+                " build_prompt's unleashed rewrite."
+            )
+        prompt = prompt.replace(container_introduction, host_introduction)
+        prompt = prompt.replace(
+            "Ground claims about actions and pod state",
+            "Ground claims about actions and host state",
         )
         prompt = prompt.replace(
-            "What you know about the pod and the world",
-            "What you know about the host and the world",
+            "A pod path alone is not delivery",
+            "A local path alone is not delivery",
         )
-        prompt = prompt.replace(
-            "reach beyond the pod", "reach beyond the host workspace"
-        )
-        prompt = prompt.replace("outside the pod", "outside the host workspace")
         prompt = prompt.replace("environment, and sources", "host system, and sources")
-        prompt = prompt.replace(
-            "If you can't run tests in the pod,",
-            "If you can't run the checks here,",
-        )
         marker = "## Environment\n"
         if marker not in prompt:
             raise RuntimeError(
@@ -311,7 +310,7 @@ def build_prompt(allegro: bool = False):
                 " section; update build_prompt's unleashed rewrite."
             )
         environment_start = prompt.index(marker)
-        environment_end = prompt.index("\n## Finishing\n", environment_start)
+        next_heading = prompt.find("\n\n## ", environment_start + len(marker))
         host_runtime = read_asset_text("host_runtime_prompt.md")
         host_runtime = host_runtime.replace(
             "{{CURRENT_DATE}}", date.today().isoformat()
@@ -346,27 +345,22 @@ def build_prompt(allegro: bool = False):
         prompt = (
             prompt[:environment_start]
             + host_runtime.rstrip()
-            + prompt[environment_end:]
-        )
-        prompt = prompt.replace(
-            "with the absolute pod path, e.g., `![chart](/workspace/images/chart.png)`,"
-            " and the web UI will render it inline. Only image files under"
-            " `/workspace/` render this way.",
-            "with the absolute host path, and the web UI will render images"
-            " from the launch directory inline.",
+            + (prompt[next_heading:] if next_heading != -1 else "")
         )
         prompt = prompt.replace(
             '<result status="ok" saved_to="/tool_outputs/0042_execute_command.txt">',
             '<result status="ok" saved_to="<tool outputs path>">',
         )
         prompt = prompt.replace(
-            "create `/workspace/notes/progress.md` before you start working",
-            "create a notes file under `.syna/` in the launch directory"
-            " (for example `notes/progress.md`) before you start working",
+            "The main agent uses `/workspace/notes/progress.md`",
+            "The main agent uses a notes file under `.syna/` in the launch"
+            " directory (for example `notes/progress.md`)",
         )
         prompt = prompt.replace(
-            "Your notes and the files in `/tool_outputs/` stay complete",
-            "Your notes and the session's tool-outputs files stay complete",
+            "Embed them with Markdown and an absolute path under"
+            " `/workspace/`, for example `![chart](/workspace/images/chart.png)`.",
+            "Embed them with Markdown and an absolute host path, and the"
+            " web UI will render images from the launch directory inline.",
         )
     elif shared_dir_entries():
         prompt = prompt.replace("{{POD_SHARED_PATH}}", POD_SHARED_DIR)
@@ -699,7 +693,7 @@ def load_go_allowance() -> dict | None:
     """Return the binding Go allowance meter, cached for one TTL.
 
     None off Go, without a key, or while no reading has succeeded yet.
-    Every attempt — success or failure — waits out the TTL, so a
+    Every attempt (success or failure) waits out the TTL, so a
     struggling endpoint is asked at most once per TTL instead of once
     per request.
     """
@@ -2096,8 +2090,8 @@ class AgentSession:
 
         The manual command ignores `enable_compaction` (that switch
         governs the automatic triggers) and the budget/count gates:
-        old outputs are elided first — lossless, with the same
-        corrected token total the automatic path uses — then anything
+        old outputs are elided first: lossless, with the same
+        corrected token total the automatic path uses; then anything
         still compactable is summarized. When nothing is compactable
         the user is told so instead of being shown an empty compaction.
         """

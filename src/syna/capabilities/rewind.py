@@ -67,7 +67,7 @@ def available_for_host() -> bool:
 
     Disabled while running unleashed: the workspace is the launch
     directory, so a "Messages & workspace" rollback rewrites and
-    deletes across it — catastrophic when that directory is the user's
+    deletes across it, catastrophic when that directory is the user's
     home. Checkpoints stay available in container mode, where the pod
     bounds the blast radius.
     """

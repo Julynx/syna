@@ -658,7 +658,7 @@ def _dump_messages_tail(dump_host_path: Path) -> str | None:
     Whole messages are kept (never cut mid-message) until the
     transcript budget is spent. The budget is its own small one (see
     `load_subagent_tail_chars`): this is a preview of what the subagent
-    is doing now, not a copy of the log — the check text points at the
+    is doing now, not a copy of the log: the check text points at the
     full transcript path for the rest. The newest message is the one
     exception to whole-message keeping: rendered alone it can exceed
     the whole budget, so it is cut with a visible marker instead of

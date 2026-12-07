@@ -213,7 +213,7 @@ from the canonical constants in `config.py`.
 | ----------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `timeout_ms`                        | Model request timeout (default 200000).                                                                                                                                                                                                                                       |
 | `retry`                             | Backoff strategy for model requests.                                                                                                                                                                                                                                          |
-| `max_command_output_chars`          | Character limit at which tool output is cut to its beginning and end (the system prompt's `{{OUTPUT_LIMIT}}`). The full output always remains available at the `saved_to` path.                                                                                               |
+| `max_command_output_chars`          | Nominal limit for head-and-tail output truncation: characters for host-side tool results and bytes for `execute_command`. The full output remains available at the `saved_to` path.                                                                                               |
 | `tool_call_timeout_s`               | Per-tool-call deadline (default 60). At the deadline the harness asks the call to stop through its cancel event and waits `max_cancel_wait_s` for it to exit; a call that ignores the stop is detached with a hung-call notice. See `parse.py`.                                                                                                |
 | `max_tool_calls_per_reply`          | Per-reply tool-call cap (default 20, mirrored to the model in the system prompt's batching rule). A reply over the cap executes nothing: the kept calls are skipped with a corrective notice and the excess calls are dropped from history, so one degenerate reply cannot flood the context with result junk. See `parse.py` and `session.py`. |
 | `web_search_timeout_s`              | Budget for one web search's engine chain (default 60, not Allegro-scaled). Enforced cooperatively: each navigation's timeout is capped by what remains of the budget, so expiry stops the chain within that navigation.                                                                                                                       |
@@ -276,9 +276,9 @@ example a recalibrated `context_budget_tokens`) must be applied by hand to
 `~/.syna/config.json` (repo root in a checkout).
 
 Static assets are bundled in `src/syna/assets/`: `prompt.md` (system prompt template
-with the `{{CURRENT_DATE}}`, `{{COMMAND_TIMEOUT}}`, `{{OUTPUT_LIMIT}}` and
-`{{MAX_TOOL_CALLS}}` placeholders filled at build time; tool documentation is not duplicated
-into the prompt; the request's tool schemas carry it), `verifier_prompt.md` (system prompt for the isolated
+with the `{{CURRENT_DATE}}`, `{{COMMAND_TIMEOUT}}` and `{{MAX_TOOL_CALLS}}` placeholders
+filled at build time; tool documentation is not duplicated into the prompt; the request's
+tool schemas carry it), `verifier_prompt.md` (system prompt for the isolated
 `review_work` reviewer), `compaction_prompt.md`, `host_runtime_prompt.md`
 (host-only runtime instructions), `chat.html` and `setup.html`
 (web UIs), and `vendor/` (markdown-it, KaTeX, fonts, icons, logo).
@@ -844,9 +844,9 @@ tool_timeout_s)`: validates arguments against declared signatures; emits
 ### `src/syna/protocol/inspect_module.py`
 
 Extracts function names, docstrings and argument metadata via `ast`; used to
-inject live tool documentation into the system prompt and to validate tool
-call arguments in `parse.py`. Each argument carries its name, type
-annotation, whether it has a default, and the default's source text.
+generate request-time tool schemas and to validate tool call arguments in
+`parse.py`. Each argument carries its name, type annotation, whether it has a
+default, and the default's source text.
 
 ### `src/syna/protocol/tool_schemas.py`
 
@@ -886,14 +886,14 @@ the loop, `ask_utils.py` sends the model requests, and
   the configured timeout/retry and names it in the user agent
   (`syna/<version>`): OpenCode Go refuses generic SDK user agents, and
   an honest agent name is right on every endpoint.
-- Builds the system prompt from `assets/prompt.md`: fills `{{CURRENT_DATE}}`,
-  `{{COMMAND_TIMEOUT}}` and `{{OUTPUT_LIMIT}}`. Tool documentation is not
-  injected into the prompt; the request's tool schemas are the single copy.
-  In unleashed mode, `host_runtime_prompt.md` replaces the container runtime
+- Builds the system prompt from `assets/prompt.md`: fills `{{CURRENT_DATE}}`
+  and `{{COMMAND_TIMEOUT}}`. Tool documentation is not injected into the
+  prompt; the request's tool schemas are the single copy. In unleashed
+  mode, `host_runtime_prompt.md` replaces the container runtime
   instructions, and the prompt and schemas use host paths and wording.
   With `build_prompt(allegro=True)` the Allegro speed rule is appended
-  under its own `## Allegro mode` h2 section, and `{{COMMAND_TIMEOUT}}`
-  is reported halved, the value enforcement actually uses.
+  under its own `## Allegro mode` h2 section, and the configured command
+  timeout is reported halved. Runtime enforcement applies its own bounds.
 - `set_allegro(enabled)` applies the Allegro profile and rewrites the
   system message in place, only on an actual change: a no-op leaves the
   provider prompt cache untouched, a real mode change invalidates it
@@ -1426,8 +1426,8 @@ The `review_work` reviewer session. `run_verification(summary)` runs an
 isolated single-turn request: fresh client (`create_model_client`),
 `assets/verifier_prompt.md` as the system prompt, **no tools**; whose
 user message carries the last `verify_log_tail_chars` characters of the
-agent's serialized message history (`json.dumps`, minus the assistant
-message holding the pending `review_work` call itself) inside a
+agent's serialized message history (`json.dumps` with image data redacted,
+minus the assistant message holding the pending `review_work` call itself) inside a
 ` ```text ` block labelled "Last N chars of agent execution log",
 followed by the summary the agent intends to report. The reviewer model
 is `VERIFIER_MODEL` (falling back to `MODEL`) at `VERIFIER_MODEL_EFFORT`

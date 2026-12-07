@@ -115,7 +115,7 @@
 .bg-modal-stop:disabled {
   cursor: default;
 }
-/* Ended state: the button becomes the termination indicator — a faded
+/* Ended state: the button becomes the termination indicator: a faded
    red dotted card with the short outcome centered inside it. */
 .bg-modal-stop.ended {
   text-transform: none;

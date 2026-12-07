@@ -110,6 +110,13 @@ def _host_docstring(name: str, docstring: str) -> str:
             "Create files with the host's native tools or the file tools.",
         )
         transformed = transformed.replace(
+            "Create new files with `edit_file`'s create operation; on the host,"
+            " a quoted heredoc also works so the shell expands nothing:"
+            " `cat > launch directory/report/build.py <<'EOF'` … `EOF`.",
+            "Create new files with `edit_file`'s create operation or the"
+            " host's native tools.",
+        )
+        transformed = transformed.replace(
             'Example: execute_command(command="cd launch directory/app && python3 -m pytest -q 2>&1 | tail -n 30")',
             'Example: execute_command(command="python -m pytest -q")',
         )

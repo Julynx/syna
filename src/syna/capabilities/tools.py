@@ -140,6 +140,17 @@ COMMAND_KILL_GRACE_S = 5
 COMMAND_TIMEOUT_EXIT_CODES = {124, 137}
 
 
+def _command_not_found_notice(exit_code: int) -> str:
+    """Explain a missing program and point at installing a replacement."""
+    location = "on the host" if is_unleashed() else "in the pod"
+    return (
+        f"\n\nCOMMAND NOT FOUND (exit code {exit_code}): this program is not"
+        f" installed {location}. Install a popular, well-regarded tool or"
+        " library that provides it from an official source (see Protecting"
+        " the user), then rerun."
+    )
+
+
 def command_runtime_limit_s() -> int:
     """The effective maximum runtime of one execute_command call.
 
@@ -176,11 +187,7 @@ _PHANTOM_TOOL_CALL = re.compile(chr(60) + "tool_call" + chr(62) + r"([\w.]+)")
 
 def think(thought: str):
     """
-    Record reasoning in the conversation.
-
-    Your private reasoning may not carry over between turns, but `think` entries stay visible for the rest of the task. Use it for things you will need later: a plan for multi-step work, a conclusion from a surprising or failed result, or a check of your claims against the evidence before your final answer. Never write tool calls inside the thought; emit them as real tool calls.
-
-    Call `think` alongside other tool calls when planning multi-step work. This is not a message to the user.
+    Record reasoning that must remain visible later in the task, such as a plan, a surprising conclusion, or an evidence check. This is not a message to the user. Call it alongside other tools when useful; a `think`-only turn is valid but costs an extra round-trip.
 
     - `thought` (string, required): The note to record.
     """
@@ -196,14 +203,12 @@ def think(thought: str):
 
 def execute_command(command: str, arguments: list[str] | None = None):
     """
-    Run a command in the pod (behavior described under Environment).
-    - `command` (string, required): a full bash command line. Pipes, redirection, `&&`, and quoting work.
-    - `arguments` (list of strings, optional): if present, `command` must be a bare executable name, and these are its arguments, passed without shell processing. Useful when quoting gets awkward.
+    Run a non-interactive command in the pod, starting in `/workspace`. The call blocks until completion or the configured timeout, adjusted to harness limits; use `process` for longer work. Long output is truncated by bytes, with the complete output saved at the result's `saved_to` path.
 
-    Create new files with edit_file's create operation. In the pod, a quoted heredoc also works: `cat > /workspace/report/build.py <<'EOF'` . `EOF`.
-    Limitations: The call blocks until the command completes or times out. Long-running commands get killed; prefer the `process` tool for those cases.
+    - `command` (string, required): a full bash command line. Pipes, redirection, `&&`, and quoting work. If `arguments` is supplied, this must instead be a bare executable name.
+    - `arguments` (list of strings, optional): arguments passed directly to the executable without shell processing, useful when quoting is awkward.
 
-    Example: execute_command(command="cd /workspace/app && python3 -m pytest -q 2>&1 | tail -n 30")
+    Create new files with `edit_file`'s create operation; in the pod, a quoted heredoc also works so the shell expands nothing: `cat > /workspace/report/build.py <<'EOF'` … `EOF`.
     """
     if is_unleashed():
         return _execute_host_command(command, arguments)
@@ -249,6 +254,8 @@ def execute_command(command: str, arguments: list[str] | None = None):
         view = view[: match.start()]
         if exit_code in COMMAND_TIMEOUT_EXIT_CODES:
             view += _command_timeout_notice(exit_code, timeout_s)
+        elif exit_code == 127:
+            view += _command_not_found_notice(exit_code)
     else:
         set_last_exit_code(None)
     return view
@@ -304,11 +311,9 @@ def _reader_script(output_path: str, exit_path: str) -> str:
 
 def web_search(query: str):
     """
-    Search the web. Returns the top 10 results with title, description, and URL. To open a page, use the `browser` tool with the `visit` command.
+    Search the web and return up to 10 results with titles, descriptions, and URLs. To open a page, use the `browser` tool with the `visit` command.
 
-    - `query` (string, required): what to search for.
-
-    Example: web_search(query="debian 13 release notes")
+    - `query` (string, required): The search query.
     """
     return search(query)
 
@@ -379,25 +384,23 @@ def _capture_screenshot(screenshot_fn, browser, args: dict) -> str:
 
 def browser(command: str, args: dict[str, Any]):
     """
-    A persistent browser that runs JavaScript; the current page, cookies, and logins persist between calls. Use `visit` to navigate to a page and read it, and the other commands when a page needs interaction. Limitations: The browser runs outside the pod: it does not have access to the pod's filesystem, and localhost is intentionally blocked. To download files and call APIs, use `execute_command` (`curl`, `wget`) instead of this tool. For localhost development, install and use a scriptable browser via `execute_command` instead of using this tool.
+    Control a persistent JavaScript-capable browser; the page, cookies, and logins persist between calls. The browser runs outside the pod, cannot access pod files, and blocks localhost. Use `execute_command` for APIs, downloads, or localhost development.
 
-    - `command` (string, required): browser command to run; see the list below.
-    - `args` (object, required): parameters for that command; see the list below.
+    - `command` (string, required): The browser command to run.
+    - `args` (object, required): Parameters for that command.
 
-    * `visit`: `url` (string, required). Opens a page and returns a compact view. Interactive elements appear like `[12] button "Buy"`; pass the number as `ref`. Anti-bot challenges are waited out; if one persists, the view shows it.
-    * `snapshot`: `viewport_only` (boolean), `full` (boolean). Re-reads the current page.
-    * `click`: `ref` (integer, required). Returns what changed.
-    * `type`: `ref` (integer, required), `text` (string, required), `clear` (boolean, default true), `submit` (boolean; presses Enter after typing).
-    * `select`: `ref` (integer, required), `option` (string, required): visible label or value.
-    * `press`: `key` (string, required), e.g. `Enter`, `Escape`, `Tab`, `ArrowDown`.
-    * `scroll`: `direction` (`down`, `up`, `top`, or `bottom`), `amount` (fraction of viewport height, default 0.8). Returns the visible viewport.
+    * `visit`: `url` (string, required). Open a page and return a compact view. Interactive elements appear as `[12] button "Buy"`; use the number as `ref`. Wait for anti-bot challenges; a persistent challenge remains visible in the result.
+    * `snapshot`: `viewport_only` (boolean), `full` (boolean). Re-read the current page.
+    * `click`: `ref` (integer, required). Click and return what changed.
+    * `type`: `ref` (integer, required), `text` (string, required), `clear` (boolean, default true), `submit` (boolean; press Enter after typing).
+    * `select`: `ref` (integer, required), `option` (string, required; visible label or value).
+    * `press`: `key` (string, required), such as `Enter`, `Escape`, `Tab`, or `ArrowDown`.
+    * `scroll`: `direction` (`down`, `up`, `top`, or `bottom`), `amount` (fraction of viewport height, default 0.8). Return the visible viewport.
     * `back`: no arguments.
-    * `read`: `ref` (integer; omit for the whole page), `max_chars` (integer). Full plain text of the page or of a specific element. Tables come back one line per row with cells separated by ` | `.
-    * `screenshot`: no arguments. Takes a screenshot of the current viewport, saves it into the pod, and returns its path. You may inspect it with `inspect_image` if you need to, and share it with `share_file` if the user wants to see it. Use it when the user asks for a screenshot or when a look at the page would help you debug a browser task.
+    * `read`: `ref` (integer; omit for the whole page), `max_chars` (integer). Read the full plain text of the page or of an element; use it when a view truncated something you need. Tables use one line per row with cells separated by ` | `.
+    * `screenshot`: no arguments. Save the current viewport to an image in the pod and return its path for `inspect_image` or delivery by the main agent. Use for requested screenshots or visual debugging.
 
-    Refs belong to the page state they came from; after navigation or page changes, take a `snapshot` and use refs from the newest output. Submitting forms that send, post, or buy something needs approval (see Protecting the user).
-
-    Example: browser(command="type", args={"ref": 7, "text": "debian 13 release notes", "submit": True})
+    Refs expire after navigation or major page changes; use the newest output. Submitting forms that send, post, or buy something needs approval (see Protecting the user).
     """
     if not args:
         args = {}
@@ -460,14 +463,11 @@ def _copy_from_pod(container, pod_path: str, host_dir: Path) -> str | None:
 
 def read_file(file_path: str, start: int = 1, limit: int = 200):
     """
-    Read a text file with line numbers. Prefer this to `cat`.
-    - `file_path` (string, required): absolute path.
-    - `start` (integer, required): first line to read, counting from 1; past the file's end, the result is empty.
-    - `limit` (integer, required): number of lines. Keep it small; in large files, find the relevant lines first with `grep -n`.
+    Read a text file with its real line numbers; use them with `edit_file`. Prefer this tool to `cat`.
 
-    The numbers shown are the file's real line numbers; use them with `edit_file`.
-
-    Example: read_file(file_path="/workspace/app/main.py", start=1, limit=80)
+    - `file_path` (string, required): Absolute path in the pod.
+    - `start` (integer, optional): First line to read, counting from 1; default 1.
+    - `limit` (integer, optional): Maximum lines to read; default 200. For large files, locate relevant lines with `grep -n` first.
     """
     if is_unleashed():
         host_path = resolve_workspace_path(file_path)
@@ -488,18 +488,17 @@ def read_file(file_path: str, start: int = 1, limit: int = 200):
 
 def edit_file(file_path: str, operations: list[dict]):
     """
-    Edit a text file by line number or by exact string match. Prefer this to `sed` and to rewriting the whole file.
-    - `file_path` (string, required): absolute path.
-    - `operations` (list, required): one or more of:
-      - `{"create": {"lines": ["...", "..."]}}`: creates the file; the only operation allowed on a path that does not exist yet. The file is written with one line per entry and a trailing newline.
+    Edit a text file by inclusive line number or range, or by exact string replacement. Prefer this to `sed` or whole-file rewrites; use exact replacement for small edits.
+
+    - `file_path` (string, required): Absolute path in the pod.
+    - `operations` (list, required): One or more of:
+      - `{"create": {"lines": ["...", "..."]}}`: creates the file; the only operation allowed on a path that does not exist yet.
       - `{"insert_above": {"line_num": 3, "insert_lines": ["...", "..."]}}`
       - `{"replace": {"line_num_or_range": [45, 47], "replace_with_lines": ["...", "..."]}}`
       - `{"delete": {"line_num_or_range": [45, 47]}}`
-      - `{"replace_string": {"old_string": "...", "new_string": "..."}}`: replaces the one exact occurrence of old_string; fails unless it matches exactly once. Prefer this for small edits: it cannot hit the wrong line.
+      - `{"replace_string": {"old_string": "...", "new_string": "..."}}`: replace exactly one occurrence; fail if it is absent or ambiguous.
 
-    Ranges are inclusive. Line numbers refer to the file as it was before that call, so multiple operations can be combined without recalculating. Line numbers count lines exactly like `read_file` or `grep -n`. Returns a diff, allowing you to confirm the edit landed as intended without re-reading. Afterwards, numbering has shifted: re-read the affected lines before your next edit. Write each line with its full indentation.
-
-    Example: edit_file(file_path="/workspace/app/config.py", operations=[{"replace_string": {"old_string": "TIMEOUT_SECONDS = 10", "new_string": "TIMEOUT_SECONDS = 30"}}])
+    Line numbers refer to the file before the call, so operations can be combined without recalculation. Preserve indentation. The result includes a diff; re-read affected lines before another line-based edit because numbering may have shifted.
     """
     if is_unleashed():
         host_path = resolve_workspace_path(file_path)
@@ -533,19 +532,19 @@ def edit_file(file_path: str, operations: list[dict]):
 
 def inspect_image(file_path: str):
     """
-    Inspect an image visually. Useful for checking your own visual output (convert to PNG first), e.g. verifying layout. Limitations: Large images are downscaled before analysis; if you need to inspect fine detail (small text, icons, flags), pass a zoomed crop of that region instead of the full image. When you need to extract text or numbers from an image with a uniform background, and layout is unimportant, an OCR script is often faster and more reliable.
-    - `file_path` (string, required): absolute path to an image file in the pod.
+    Inspect an image visually, including the layout of documents, slides, charts, and screenshots. Only image files are accepted: convert other formats first (PyMuPDF renders PDFs to PNG with no system dependencies), and for multi-page documents convert and pass a small sample of the most complex pages. Large images are downscaled, so inspect a zoomed crop for fine detail. When layout is irrelevant, OCR may extract text or numbers more reliably.
+
+    - `file_path` (string, required): Absolute path to an image file in the pod.
     """
     return v_inspect_image(file_path)
 
 
 def speech_to_text(file_path: str, language: str | None = None):
     """
-    Transcribe an audio file into written text. Call this tool to turn a recording, voice note, or audio clip in the pod into text you can work with. Do not call this tool when you can easily obtain the transcript by other means. For example, for YouTube videos, install yt-dlp and run `yt-dlp --skip-download --write-subs --sub-langs en --convert-subs srt "VIDEO_URL"` (or `--write-auto-subs` if the video has no real subtitles) instead of calling this tool.
-    - `file_path` (string, required): absolute path to an audio file in the pod; supported formats are wav, mp3, m4a, ogg, opus, flac, aac, and webm.
-    - `language` (string, optional): ISO-639-1 code of the audio's language, e.g. `en` or `de`. Omit it to let the model detect the language; auto-detection is not always supported and can hurt accuracy.
+    Transcribe an audio file in the pod. Prefer an available transcript or subtitles when those are easier to obtain. The full transcript is saved in `/workspace/transcripts` and returned, subject to output truncation. Heavy noise, names, and numbers can reduce accuracy.
 
-    The full transcript is saved as a text file in /workspace/transcripts and its text is returned. Limitations: Transcription quality drops with heavy background noise; the transcript may mishear names and numbers.
+    - `file_path` (string, required): Absolute path to a wav, mp3, m4a, ogg, opus, flac, aac, or webm audio file.
+    - `language` (string, optional): ISO-639-1 language code such as `en` or `de`. Omit for auto-detection, which is not always supported and can reduce accuracy.
     """
     settings = load_speech_settings()
     if not voice_enabled():
@@ -601,10 +600,9 @@ def speech_to_text(file_path: str, language: str | None = None):
 
 def text_to_speech(file_path: str):
     """
-    Synthesize spoken audio from a text file. Call it when the user wants an audio version of a document.
-    - `file_path` (string, required): absolute path to a text file in the pod.
+    Synthesize spoken audio from a text file and save it in `/workspace/audio`; the main agent delivers it with `share_file`. Each request accepts at most 4000 characters. Split longer text into parts of at most 4000 characters, synthesize each part, and deliver all parts. Audio transcription is lossy and may drop words.
 
-    The audio is saved into /workspace/audio; deliver it to the user with `share_file`. Limitations: A request may hold at most 4000 characters; split longer files into parts of at most 4000 characters and synthesize each part, then share all the audio files. The audio is for listening, not for lossless transport: a round-trip through speech_to_text can drop words.
+    - `file_path` (string, required): Absolute path to a text file in the pod.
     """
     settings = load_speech_settings()
     if not voice_enabled():
@@ -656,20 +654,11 @@ def text_to_speech(file_path: str):
 
 def text_to_image(prompt: str):
     """
-    Generates an image from a text description using generative AI, and saves it into the pod.
+    Generate an original artistic image and save it in `/workspace/images`. Use it for original art or imaginative depictions, not for factual representations of real events, people, places, species, products, or other subjects; source factual images reliably instead.
 
-    Use this tool:
-      * For original characters, creatures, scenes or locations that don't exist in the real world, when no online image would fit the request.
-      * When the user explicitly asks for AI-generated or original art.
-      * To depict a real-world subject, object or location creatively or artistically rather than exactly, and a script can't easily do it (e.g., the Eiffel Tower made of pizza).
+    Do not use it for infographics, labeled compositions, diagrams, charts, maps, or other data-bearing visuals. It cannot source pod or web images and may invent geography, values, or labels; compose or render those visuals programmatically. If generation is unavailable or unsuitable, use sourced images or scripts. The main agent delivers the result with `share_file`.
 
-    Do not use this tool:
-      * To depict real-world events, people, places, species, animals, plants, products or objects as they exist in the world. Source an image from a reliable online source instead; accuracy prevails.
-      * To assemble images and text into an infographic, a grid with labels, or similar structures. This tool cannot source images from the pod or the web, and cannot reliably generate structured documents like that. Source the base images and compose them using a script or markup rendered to an image instead.
-      * For diagrams, charts, and other visualizations based on quantitative data. Use a script that parses such data and outputs the diagram instead of calling this tool.
-
-    If this tool is unavailable or unsuitable, and images are still needed for the task, fall back to downloading from online sources or using a script.
-    - `prompt` (string, required): description of the image to generate; mention subject, style, composition, lighting, and mood concretely.
+    - `prompt` (string, required): Concrete description of the subject, style, composition, lighting, and mood.
     """
     settings = load_image_settings()
     if not image_generation_enabled():
@@ -703,8 +692,9 @@ def text_to_image(prompt: str):
 
 def share_file(file_path: str):
     """
-    Make a file or directory available to the user; directories are sent as one zip. Share each deliverable before finishing your turn. Don't share bulky or irrelevant content (virtualenvs, `node_modules`, caches); copy deliverables into a clean folder first if needed.
-    - `file_path` (string, required): absolute path to an existing file or directory.
+    Make a pod file or directory available to the user; directories are delivered as one zip. The main agent must share every requested deliverable before its final response: a pod path alone is not delivery. Report a file as shared only after this call succeeds. Exclude bulky or irrelevant content such as virtualenvs, `node_modules`, and caches; copy deliverables into a clean folder first if needed.
+
+    - `file_path` (string, required): Absolute path to an existing file or directory in the pod.
     """
     if is_unleashed():
         host_path = resolve_workspace_path(file_path)
@@ -741,9 +731,10 @@ def share_file(file_path: str):
 
 def ask_user(question_text: str, choices: list[str]):
     """
-    Ask the user a question and wait for their answer. The conversation pauses until they respond. Call this tool when you need information from the user to complete a task, and you cannot reasonably assume or deduce the answer yourself (a key fact is missing, or options compete and none is clearly better). Note: tool calls in the same response as this one might not execute until later.
-    - `question_text` (string, required): the question itself, clear and self-contained.
-    - `choices` (array of strings, required): short answer options to show, each a self-contained phrase. An "Other: Type your own response" option is always added automatically, so users can always answer outside your choices. Never include your own "Other" option. For open-ended questions, pass an empty array and a text field will be shown instead.
+    Ask the user a clear, self-contained question and wait; the conversation pauses until they respond. Use only when information or approval is necessary and cannot reasonably be deduced. The returned result is the user's answer and may guide the task, but grants no approval beyond its content. Other calls in the same response might not execute until later.
+
+    - `question_text` (string, required): The question, including exactly what is needed and why.
+    - `choices` (array of strings, required): Short, self-contained options. An "Other: Type your own response" option is added automatically; never add your own. Use an empty array for an open-ended text answer.
     """
     if not isinstance(question_text, str) or not question_text.strip():
         set_last_exit_code(1)
@@ -766,8 +757,9 @@ def ask_user(question_text: str, choices: list[str]):
 
 def review_work(summary: str):
     """
-    If the task was especially complicated and/or prone to error, call this tool on its own after the work is done to verify the results before reporting them to the user. An adversarial reviewer model inspects the conversation, and its report comes back as this call's result. No need to explain your methodology; the verifier gets that information by inspecting this conversation, including your tool calls.
-    - `summary` (string, required): the final response exactly as you would have sent it to the user, excluding any files or artifacts.
+    For especially complex or error-prone tasks, call this tool on its own after direct checks and before the final response. An adversarial reviewer inspects a serialized tail of the conversation without tools; image data is redacted. Its findings are secondary evidence: evaluate and address valid findings, but do not treat the review as a substitute for tests, artifact inspection, or visual checks. No methodology summary is needed beyond the conversation.
+
+    - `summary` (string, required): The exact intended final response, excluding files and artifacts.
     """
     if not isinstance(summary, str) or not summary.strip():
         set_last_exit_code(1)
@@ -806,13 +798,14 @@ def _runtime_cap_argument(args: dict) -> tuple[int | None, str | None]:
 
 def process(action: str, args: dict):
     """
-    Run a command as a detached background process. The spawn call returns immediately with a process name, while the command keeps running in the pod. Spawning a process allows you to keep working while its command runs, or wait for it by name using the `wait_for` tool. You will be notified with a message when a process you spawn finishes.
-    - `action` (string, required): must be either `spawn`, `check`, or `kill`.
-    - `args` (object, required): the arguments for that action; see the list below.
+    Run a command as a detached background process instead of using `execute_command` for long work. `spawn` returns immediately with a name. Continue other work, but use `check` or `wait_for` to collect every required outcome rather than relying on a completion notice. Before finishing, collect required results or report any intentionally running process.
 
-    * `spawn`: `command` (string, required): the bash command to run; `name` (string, optional): a short string of your choice (letters, digits, dots, hyphens). Generated programatically if not specified; `max_runtime_s` (integer, optional): seconds the process may run before its runtime cap kills it; the configured default applies when omitted.
-    * `check`: `name` (string, required): the process name the spawn returned. Returns state, running time, and the last characters of stdout and stderr.
-    * `kill`: `name` (string, required): the process name the spawn returned. Kills the process and blocks until it has ended (bounded: a SIGKILL follows the stop signal), so the response carries the final exit code; its output files are preserved.
+    - `action` (string, required): `spawn`, `check`, or `kill`.
+    - `args` (object, required): Parameters for that action.
+
+    * `spawn`: `command` (string, required): bash command to run; `name` (string, optional): letters, digits, dots, or hyphens, generated programmatically if omitted; `max_runtime_s` (integer, optional): seconds before the runtime cap kills the process, using the configured default if omitted.
+    * `check`: `name` (string, required): spawned process name. Return its state, running time, and stdout/stderr tails.
+    * `kill`: `name` (string, required): spawned process name. Stop it and wait for termination within a bounded period, escalating to SIGKILL; return the final exit code and preserve output files.
 
     Use this tool for commands expected to take more than the command timeout. Otherwise, prefer the faster `execute_command` tool.
     """
@@ -891,15 +884,15 @@ def _check_process(process_id: str) -> str:
 
 def subagent(action: str, args: dict):
     """
-    Delegate a task to a subagent. The spawn call returns immediately with a subagent name, while the task keeps running in the background. Spawning a subagent allows you to keep working while it performs its task, or wait for it by name using the `wait_for` tool. You will be notified with a message when a subagent you spawn finishes. Subagents share the same pod, only use them for parallel-safe tasks, and plan ahead to avoid race conditions. Limitations: Subagents cannot ask questions to the user, you must handle that yourself. By default at most 4 run concurrently and nesting is capped at 3 levels; exceeding either rejects the spawn.
+    Delegate independent, parallel-safe work to a background subagent. `spawn` returns immediately with a name. Subagents share the pod, so assign disjoint deliverable and notes paths to avoid races. They cannot ask the user or deliver files; the main agent handles questions, delivery, and verification of important results. Use `check` or `wait_for` to collect every required outcome rather than relying on a completion notice, and inspect subagent artifacts rather than trusting its report alone. By default at most 4 run concurrently and nesting is capped at 3 levels; exceeding either rejects the spawn.
 
-    - `action` (string, required): must be either `spawn`, `check`, `message`, or `kill`.
-    - `args` (object, required): the arguments for that action; see the list below.
+    - `action` (string, required): `spawn`, `check`, `message`, or `kill`.
+    - `args` (object, required): Parameters for that action.
 
-    * `spawn`: `goal` (string, required): the task, self-contained and verifiable, naming its deliverable paths; `name` (string, optional): a short string of your choice (letters, digits, dots, hyphens). Generated programatically if not specified; `max_runtime_s` (integer, optional): seconds the subagent may work before its runtime cap stops it; the configured default applies when omitted.
-    * `check`: `name` (string, required): the subagent name the spawn returned. Returns state, running time, the tail of its message log, and its transcript path.
-    * `message`: `name` (string, required): the subagent name the spawn returned; `message` (string, required): the text to send, delivered as written.
-    * `kill`: `name` (string, required): the subagent name the spawn returned. Stops it at its next pause; its transcript and any response stay in /workspace/subagents/{name}/.
+    * `spawn`: `goal` (string, required): self-contained, verifiable task naming its deliverable paths and a unique notes path if needed; `name` (string, optional): letters, digits, dots, or hyphens, generated programmatically if omitted; `max_runtime_s` (integer, optional): seconds before the runtime cap stops the subagent, using the configured default if omitted.
+    * `check`: `name` (string, required): spawned subagent name. Return its state, running time, message-log tail, and transcript path.
+    * `message`: `name` (string, required): spawned subagent name; `message` (string, required): the text to send, delivered as written.
+    * `kill`: `name` (string, required): spawned subagent name. Stop it at its next pause; preserve its transcript and any response in `/workspace/subagents/{name}/`.
     """
     args = args or {}
     if action == "spawn":
@@ -954,9 +947,10 @@ def subagent(action: str, args: dict):
 
 def wait_for(name: str, max_wait_s: int | None = None):
     """
-    Sleep until the named process or subagent finishes. If you can, you should keep working while a process or a subagent runs; you will be notified with a message when work you spawned finishes. Only call this tool if you have nothing to do until the named process or subagent finishes.
-    - `name` (string, required): the process or subagent name.
-    - `max_wait_s` (integer, optional): seconds to wait at most; default 120.
+    Wait until a named process or subagent finishes or the wait expires. Use only when no other useful work remains. A timeout leaves the work running; check it or wait again. Collect required outcomes before finishing rather than relying on a completion notice.
+
+    - `name` (string, required): The spawned process or subagent name.
+    - `max_wait_s` (integer, optional): Maximum seconds to wait; default 120, subject to the runtime cap.
     """
     if (
         not isinstance(max_wait_s, int)
@@ -1002,18 +996,15 @@ def wait_for(name: str, max_wait_s: int | None = None):
                     f"'{name}' is still stopping after waiting"
                     f" {budget:.0f}s (total runtime {runtime:.0f}s). A"
                     " stop was already requested; it takes effect at the"
-                    " subagent's next pause, and a notice arrives here"
-                    " when it has fully stopped. You can wait again,"
-                    " check its current transcript (subagent check), or"
-                    " do other work meanwhile."
+                    " subagent's next pause. Wait again until it has fully"
+                    " stopped, check its current transcript (subagent check),"
+                    " or do other work meanwhile."
                 )
             return (
                 f"'{name}' is still running after waiting {budget:.0f}s"
-                f" (total runtime {runtime:.0f}s). It keeps running and a"
-                " notice arrives here automatically when it finishes. You"
-                " can wait again, check its current output"
-                f" (process check / subagent check), or do other work"
-                " meanwhile."
+                f" (total runtime {runtime:.0f}s). It keeps running. You can"
+                " wait again, check its current output (process check /"
+                " subagent check), or do other work meanwhile."
             )
         time.sleep(WAIT_FOR_POLL_INTERVAL_S)
         waited = True
@@ -1038,8 +1029,8 @@ def _finished_process_wait(proc, container, waited: bool) -> str:
     if state == "running":
         return (
             f"Process '{proc.id}': its end is already recorded, but the"
-            " exit marker has not landed yet. A notice with the exit"
-            " code arrives here when it does."
+            " exit marker has not landed yet. Wait or check again for the"
+            " exit code."
         )
     adopt_end_time(proc, state, ended)
     proc.outcome_collected = True

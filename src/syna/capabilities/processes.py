@@ -195,7 +195,7 @@ def registry_for(container, runtime_key=None) -> PodRegistry:
 
 
 def peek_registry(container, runtime_key=None) -> PodRegistry | None:
-    """Return the registry bound to a container, or None — never create.
+    """Return the registry bound to a container, or None; never create.
 
     Read-only probes (the server's stale-notice check) use this after a
     possible teardown: registry_for would silently resurrect a dropped
@@ -914,8 +914,8 @@ def _decode_tails(view: str) -> tuple[str, str]:
 def check_process_state(container, pod_dir: str) -> tuple[str, str, str, float | None]:
     """Probe a process directory.
 
-    Returns (state_marker, stdout_tail, stderr_tail, finished_at_epoch)
-    — finished_at is None while running or when the stamp predates the
+    Returns (state_marker, stdout_tail, stderr_tail, finished_at_epoch):
+    finished_at is None while running or when the stamp predates the
     stamp's introduction. A missing directory surfaces as an exception
     from the exec; callers report it.
     """
@@ -1006,8 +1006,8 @@ def kill_process(
 
     Killing signals the command's process group (TERM, then SIGKILL
     after a grace, both pod-side), never destroys artifacts. The kill
-    then blocks — bounded, because the pod-side SIGKILL follow-up
-    guarantees the end — until the exit lands, so the response carries
+    then blocks (bounded, because the pod-side SIGKILL follow-up
+    guarantees the end) until the exit lands, so the response carries
     the final exit code and no follow-up notice is needed. The wait
     polls without holding the registry lock (the same pattern as
     wait_for): one registry serves every background worker on the pod,

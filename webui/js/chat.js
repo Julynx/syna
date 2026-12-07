@@ -1493,7 +1493,7 @@ function addEventRow(text, isError) {
 /* The centered top-bar chip shows the running session's context use
    (the last request's prompt tokens) against the model's context
    window when the models list knows it ("7k / 1M"), plus the
-   session's cumulative cost — or, on OpenCode Go, the binding
+   session's cumulative cost, or on OpenCode Go the binding
    allowance meter, since within the allowance the reported cost is
    always zero. The usage event is non-persistent, so the numbers
    clear on new chat or when the browser goes away instead of
@@ -1953,7 +1953,7 @@ function setSendState() {
 
 /* Web slash commands. `local` runs entirely in the browser (nothing is
    sent); every other entry goes to the server as a command, whose
-   WEB_COMMANDS whitelist is the authoritative gate — keep the two in
+   WEB_COMMANDS whitelist is the authoritative gate; keep the two in
    step. */
 const SLASH_COMMANDS = {
   help: {

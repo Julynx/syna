@@ -21,7 +21,7 @@ import tempfile
 from pathlib import Path
 from posixpath import basename
 
-from PIL import Image
+from PIL import Image, UnidentifiedImageError
 
 from ..config import (
     DEFAULT_MODEL,
@@ -38,6 +38,37 @@ from .imaging import fit_image_to_box
 def _main_model() -> str | None:
     """Return the session's main model id."""
     return get_env().get("MODEL") or DEFAULT_MODEL
+
+
+_IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp", ".tif", ".tiff"}
+
+
+def _unreadable_image_error(file_path: str, exc: Exception) -> dict:
+    """Build the error for a file Pillow cannot identify as an image.
+
+    Image-suffixed files are likely corrupt or truncated; anything else
+    is probably a document format that must be converted to an image
+    before it can be inspected.
+    """
+    suffix = Path(file_path).suffix.lower()
+    if suffix in _IMAGE_SUFFIXES:
+        return {
+            "error": (
+                f"Could not read '{file_path}' as an image: {exc}. The"
+                " file may be corrupt or truncated; re-download or"
+                " regenerate it, then inspect it again."
+            )
+        }
+    return {
+        "error": (
+            f"Could not read '{file_path}' as an image: {exc}. Only image"
+            " files are accepted; convert other formats first (pip install"
+            " pymupdf, then fitz.open(path) -> page.get_pixmap().save(png))"
+            " and inspect the PNG; for multi-page documents pass a small"
+            " sample of the most complex pages. Text extraction alone"
+            " cannot verify layout."
+        )
+    }
 
 
 def inspect_image(file_path: str):
@@ -82,6 +113,8 @@ def inspect_image(file_path: str):
                 fit_image_to_box(source_copy, png_path)
                 with Image.open(png_path) as png:
                     width, height = png.width, png.height
+            except UnidentifiedImageError as exc:
+                return _unreadable_image_error(file_path, exc)
             except Exception as exc:
                 return {"error": f"Could not read '{file_path}' as an image: {exc}"}
             encoded = base64.b64encode(png_path.read_bytes()).decode("ascii")
@@ -99,6 +132,8 @@ def inspect_image(file_path: str):
             fit_image_to_box(source_path, png_path)
             with Image.open(png_path) as png:
                 width, height = png.width, png.height
+        except UnidentifiedImageError as exc:
+            return _unreadable_image_error(file_path, exc)
         except Exception as exc:
             return {"error": f"Could not read '{file_path}' as an image: {exc}"}
 

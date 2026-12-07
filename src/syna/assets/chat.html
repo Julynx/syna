@@ -1603,7 +1603,7 @@ body.dragging #drop-overlay {
 .bg-modal-stop:disabled {
   cursor: default;
 }
-/* Ended state: the button becomes the termination indicator — a faded
+/* Ended state: the button becomes the termination indicator: a faded
    red dotted card with the short outcome centered inside it. */
 .bg-modal-stop.ended {
   text-transform: none;
@@ -3659,9 +3659,18 @@ function bgListStateLabel(kind, row) {
 }
 
 /* Compact elapsed time for the list cards: live runtime for running
-   work, total runtime for finished work. */
-function bgRuntimeLabel(started) {
-  const seconds = Math.max(0, Math.round(Date.now() / 1000 - started));
+   work (Date.now minus started), total runtime for finished work (the
+   server-computed runtime_s; processes prefer pod stamps so host/pod
+   clock skew cannot stretch it, subagents use host stamps, which
+   share one clock). One quantity, both states: how long the work has
+   run or ran. */
+function bgRuntimeLabel(started, runtimeS) {
+  const seconds = Math.max(
+    0,
+    Math.round(
+      typeof runtimeS === "number" ? runtimeS : Date.now() / 1000 - started,
+    ),
+  );
   if (seconds < 60) return seconds + "s";
   const minutes = Math.floor(seconds / 60);
   if (minutes < 60) return minutes + "m";
@@ -3682,6 +3691,7 @@ function bgCallLabel(kind, action, name) {
     subagent: {
       spawn: "Spawned subagent",
       check: "Checked subagent",
+      message: "Messaged subagent",
       kill: "Killed subagent",
     },
   };
@@ -5194,7 +5204,7 @@ function addEventRow(text, isError) {
 /* The centered top-bar chip shows the running session's context use
    (the last request's prompt tokens) against the model's context
    window when the models list knows it ("7k / 1M"), plus the
-   session's cumulative cost — or, on OpenCode Go, the binding
+   session's cumulative cost, or on OpenCode Go the binding
    allowance meter, since within the allowance the reported cost is
    always zero. The usage event is non-persistent, so the numbers
    clear on new chat or when the browser goes away instead of
@@ -5654,7 +5664,7 @@ function setSendState() {
 
 /* Web slash commands. `local` runs entirely in the browser (nothing is
    sent); every other entry goes to the server as a command, whose
-   WEB_COMMANDS whitelist is the authoritative gate — keep the two in
+   WEB_COMMANDS whitelist is the authoritative gate; keep the two in
    step. */
 const SLASH_COMMANDS = {
   help: {
@@ -6244,7 +6254,9 @@ function bgListCard(row, kind) {
   chip.className =
     "bglist-card-state" + (row.state === "running" ? " running" : "");
   chip.textContent =
-    bgListStateLabel(kind, row) + " · " + bgRuntimeLabel(row.started);
+    bgListStateLabel(kind, row) +
+    " · " +
+    bgRuntimeLabel(row.started, row.runtime_s);
   card.append(icon, main, chip);
   card.addEventListener("click", () => {
     closeBackgroundListModal();

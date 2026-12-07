@@ -67,7 +67,7 @@ ALLOWED_SCHEMES = {"http", "https"}
 # ("Failed to load website due to adblock"). Fulfilling those requests with
 # empty JavaScript keeps pages intact: the bootstrapper sees success and the
 # site renders normally. Matched on the parsed hostname (wildcards are
-# subdomain suffixes) and, when given, a path prefix — never on the raw URL,
+# subdomain suffixes) and, when given, a path prefix; never on the raw URL,
 # so a lookalike string inside a query cannot neutralize an innocent page.
 NEUTRALIZED_SCRIPT_HOSTS = (
     ("fundingchoicesmessages.google.com", ""),
@@ -100,7 +100,7 @@ CHALLENGE_MARKERS = (
 # overlay dismissal. Two independent nets: the semantic net catches
 # native dialogs, Bootstrap-style modals and role=dialog surfaces (through
 # open shadow roots and same-origin iframes); the veil net catches
-# hand-rolled consent walls whatever their markup — a visible
+# hand-rolled consent walls whatever their markup: a visible
 # position:fixed element covering almost the whole viewport, stacking
 # above the page (z-index >= 10), carrying an actionable control, and not
 # containing the page's main content (so SPA app shells are not mistaken
@@ -176,7 +176,7 @@ function __synaOverlayRoots() {
 # sit transparent over the page intercepting every click) and hand-rolled
 # full-page walls caught by the veil rule. Dismissal clicks
 # consent-language buttons outright, else the overlay's own dismiss
-# control ([data-bs-dismiss], .btn-close, Close/Cancel) — never
+# control ([data-bs-dismiss], .btn-close, Close/Cancel); never
 # a "Save"/"OK"/submit button, which could confirm something on the
 # user's behalf.
 OVERLAY_DISMISS_JS = (
@@ -642,7 +642,7 @@ class SharedBrowser:
     fingerprint setup, cold OS file caches) takes seconds to minutes and
     is startup, not tool work. The constructor therefore runs in a
     helper thread and `get` waits bounded by the launch budget: a caller
-    that outlives the budget abandons the wait — never the work — and
+    that outlives the budget abandons the wait (never the work) and
     when the construction eventually lands, the next call finds the
     browser warm. Concurrent first callers join one construction, and a
     failed constructor is raised to every waiter with a fresh attempt on
@@ -665,7 +665,7 @@ class SharedBrowser:
     def get(self, launch_budget_s: float):
         """Return the shared instance, starting it once, within the budget.
 
-        Raises ValueError when the budget runs out — either against a
+        Raises ValueError when the budget runs out, either against a
         launch still running (the helper keeps going; a later call finds
         the browser warm) or against a construction wedged forever,
         which is a bug the harness's own deadline reports as a hung call.
@@ -730,8 +730,8 @@ class SharedBrowser:
     def invalidate(self) -> bool:
         """Drop the instance and tear it down off the callers' path.
 
-        Called after a command was cancelled mid-flight — the session's
-        page state is unknown — and by the chat reset. Returns whether
+        Called after a command was cancelled mid-flight (the session's
+        page state is unknown) and by the chat reset. Returns whether
         an instance existed.
         """
         with self._lock:
@@ -800,10 +800,10 @@ class Browser:
         """Wrap a session command with the command budget and the stop event.
 
         Returns a coroutine for `run`: the command runs as a task raced
-        against a poller, and whichever limit arrives first — the
+        against a poller, and whichever limit arrives first (the
         `browser_command_timeout_s` budget, or the harness's cancel
         event, read in the calling thread where the per-call event is
-        thread-local — cancels the command task. A command that lands a
+        thread-local) cancels the command task. A command that lands a
         result while the stop is being delivered still counts: the
         result is real and is returned. A command that acknowledges its
         cancellation ends the call with the matching ending
@@ -860,7 +860,7 @@ class Browser:
                     f"Browser command '{command_name}' timed out after"
                     f" {budget_s:.0f} seconds without completing; it was"
                     " stopped mid-flight and the browser session was"
-                    " discarded — the next call starts a clean one."
+                    " discarded; the next call starts a clean one."
                 )
 
         return guard()
@@ -991,9 +991,9 @@ def describe_pw_error(exc: Exception) -> str:
     """Condense a Playwright error into one actionable line.
 
     The first line carries what was attempted (and the timeout); the
-    call-log lines that follow carry the actionability verdict — "element
+    call-log lines that follow carry the actionability verdict: "element
     is not visible", "<label> intercepts pointer events", "element is
-    detached" — which is exactly what the model needs to change course.
+    detached", which is exactly what the model needs to change course.
     The call log repeats its boilerplate across retry cycles, so verdict
     lines are picked by keyword first and deduplicated, with other lines
     filling the remaining budget; long DOM dumps are clipped per line.
@@ -1025,8 +1025,8 @@ class BrowserSession:
     to the real host (random OS = inconsistent fingerprint); override with
     os="macos"/..., or os=None to let Camoufox pick randomly.
 
-    Request routing: every request the browser makes — agent navigation,
-    page fetches, subresources, WebSockets — passes through one route
+    Request routing: every request the browser makes (agent navigation,
+    page fetches, subresources, WebSockets) passes through one route
     handler (`_guard_route`): ad/identity script hosts are neutralized,
     and every other destination must pass the net_guard policy (public
     internet only). WebSocket handshakes cannot be blocked
@@ -1134,7 +1134,7 @@ class BrowserSession:
         One handler for all URLs: ad/identity script hosts get empty
         JavaScript, and every other destination must pass the net_guard
         policy (public internet only) or the request is aborted before
-        it leaves the machine. Unexpected errors fail closed — the
+        it leaves the machine. Unexpected errors fail closed: the
         request is aborted and the failure logged, never silently passed.
         """
         url = route.request.url
@@ -1165,7 +1165,7 @@ class BrowserSession:
     def _is_neutralized_url(url: str) -> bool:
         """Whether a URL targets one of the neutralized ad/identity hosts.
 
-        Matched on the parsed hostname and optional path prefix — never
+        Matched on the parsed hostname and optional path prefix; never
         on the raw URL text, so a query-string lookalike cannot make an
         innocent page match.
         """
@@ -1384,7 +1384,7 @@ class BrowserSession:
             if not entries:
                 continue
             host = urlparse(frame.url).netloc or "frame"
-            lines.append(f"(frame {host} — its controls get refs below)")
+            lines.append(f"(frame {host}: its controls get refs below)")
             for entry in entries:
                 gref = self._frame_next
                 self._frame_next += 1
@@ -1412,7 +1412,7 @@ class BrowserSession:
             head += (
                 "(note: a blocking overlay is open: "
                 + " | ".join(blocking)
-                + " — the rest of the page is hidden until it is dismissed;"
+                + ", the rest of the page is hidden until it is dismissed;"
                 " interact with the overlay above, or call snapshot with"
                 " full=true to see the page anyway)\n"
             )
@@ -1420,14 +1420,14 @@ class BrowserSession:
             head += (
                 "(note: a blocking overlay is open: "
                 + " | ".join(blocking)
-                + " — clicks underneath will not land until it is dismissed"
+                + ", clicks underneath will not land until it is dismissed"
                 " (page shown anyway: full=true))\n"
             )
         elif data.get("overlays"):
             head += (
                 "(note: overlay open on the page: "
                 + " | ".join(data["overlays"])
-                + " — dismiss it if it is in the way)\n"
+                + ", dismiss it if it is in the way)\n"
             )
         prev, self._last = self._last, (url, lines)
 
@@ -1487,7 +1487,7 @@ class BrowserSession:
 
         Best-effort and silent on failure; returns how many overlays a
         dismissal control was clicked in. Only consent-language buttons
-        and pure-dismiss controls are clicked — never Save/OK/submit.
+        and pure-dismiss controls are clicked; never Save/OK/submit.
         """
         try:
             dismissed = await self._live_page().evaluate(OVERLAY_DISMISS_JS)
@@ -1572,7 +1572,7 @@ class BrowserSession:
         parsed = urlparse(url)
         if parsed.scheme.lower() not in ALLOWED_SCHEMES:
             raise ToolError(
-                f"blocked protocol '{parsed.scheme or 'none'}:' — only http and"
+                f"blocked protocol '{parsed.scheme or 'none'}:'; only http and"
                 " https URLs can be opened"
             )
         decision = net_guard.check_url(url, schemes=net_guard.HTTP_SCHEMES)
@@ -1749,7 +1749,7 @@ class BrowserSession:
                 text = await page.evaluate(TABLE_AWARE_TEXT_JS, "body")
             if not text.strip():
                 return (
-                    "(no text returned — the document is blank. It may have been"
+                    "(no text returned: the document is blank. It may have been"
                     " replaced by an overlay or crashed; call visit to reload it.)"
                 )
             try:
@@ -1761,7 +1761,7 @@ class BrowserSession:
                 text = (
                     "(note: a blocking overlay is open: "
                     + " | ".join(blocked)
-                    + " — this text includes content that clicks cannot reach"
+                    + ", this text includes content that clicks cannot reach"
                     " until the overlay is dismissed)\n" + text
                 )
         else:

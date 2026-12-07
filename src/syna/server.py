@@ -497,7 +497,7 @@ class SessionRecord:
         unknown parents, `subagent_is_settled` covers killed and
         cap-stopped ones, and a missing session means the turn is
         already over. A dropped notice is logged, never re-routed to
-        the top level — the panel still lists the completion, and the
+        the top level: the panel still lists the completion, and the
         artifacts stay in the pod. Parentless work (spawned by the
         top-level agent) never enters here; the caller enqueues its
         notice directly.
@@ -573,8 +573,8 @@ class SessionRecord:
         merge under a single channel wrapper, the same shape batched
         tool results use.
 
-        Anything that is not itself a background notice — a queued user
-        message above all — passes through untouched: its content is
+        Anything that is not itself a background notice (a queued user
+        message above all) passes through untouched: its content is
         not channel-framed and must never be rewritten here.
         """
         if not first.get("bg_id"):
@@ -2349,8 +2349,8 @@ class _ShutdownAwareServer(uvicorn.Server):
     """Uvicorn server that logs the shutdown signal before the graceful stop.
 
     Uvicorn prints "Shutting down" only once the signal has been
-    received, so a syna-level line — sent to both the syna log file and
-    uvicorn's console logger — separates "the signal arrived and
+    received, so a syna-level line (sent to both the syna log file and
+    uvicorn's console logger) separates "the signal arrived and
     shutdown is running" from "the terminal never delivered it"; on
     Windows, Ctrl+C copies instead of interrupting whenever text is
     selected in the window, which otherwise looks exactly like a dead
@@ -2374,8 +2374,8 @@ def build_server_config(host: str, port: int) -> uvicorn.Config:
 
     The grace limit (`shutdown_graceful_timeout_s`, default
     DEFAULT_SHUTDOWN_GRACE_SECONDS) stops shutdown from waiting forever
-    on a lingering connection — an open WebSocket the browser refuses
-    to close — which made Ctrl+C look ineffective on long-running
+    on a lingering connection (an open WebSocket the browser refuses
+    to close), which made Ctrl+C look ineffective on long-running
     servers.
     """
     return uvicorn.Config(
