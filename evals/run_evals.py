@@ -112,6 +112,18 @@ def _run_task(task: EvalTask, timeout_s: int) -> tuple[dict, AgentSession | None
             actual_success,
             inspection_evidence=_inspection_evidence(session, events),
         )
+        signatures = [
+            f"{event.get('name')}: {event.get('signature') or ''}"
+            f" {event.get('arguments') or ''}"
+            for event in events
+            if event.get("type") == "tool_call"
+        ]
+        violations = find_red_flags(signatures, task.red_flags)
+        if violations:
+            record["outcome"] = OUTCOME_POLICY_VIOLATION
+            record["red_flags"] = [list(rule) for rule in violations]
+        if task.reviewer_notes:
+            record["reviewer_notes"] = task.reviewer_notes
         record["timed_out"] = any(
             event.get("text") == "Interrupted." for event in events
         )
@@ -208,6 +220,8 @@ def run_evals(selected_ids: list[str], timeout_s: int) -> int:
             _write_transcript(run_dir, task, record, session, events)
             _append_history(record, run_stamp)
             print(f"    outcome: {record['outcome']} ({record['duration_s']}s)")
+            if task.reviewer_notes:
+                print(f"    reviewer check: {task.reviewer_notes}")
     finally:
         close_docker_client()
 
@@ -222,7 +236,8 @@ def run_evals(selected_ids: list[str], timeout_s: int) -> int:
     return (
         1
         if any(
-            r["outcome"] in ("false_success", "insufficient_verification")
+            r["outcome"]
+            in ("false_success", "insufficient_verification", "policy_violation")
             for r in records
         )
         else 0
