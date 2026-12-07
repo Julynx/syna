@@ -285,6 +285,16 @@ tool schemas carry it), `verifier_prompt.md` (system prompt for the isolated
 
 ### Editing the system prompt or tool docstrings
 
+The first rule of this work: when Syna misbehaves - wasted effort, lies,
+loops, stalls, getting lost - the first suspect is our writing, not the
+model. Tools are deterministic and mostly work fine; wrong behavior is,
+unless evidence says otherwise, caused by the system prompt or a tool
+call description confusing or misleading her. Find the exact point that
+did it and rewrite it; adding new checks or new prompt text is the last
+resort, not the fix. A tool call failing or succeeding when it should not
+is different: a logic issue, fix the code. The full procedure lives in
+the `tools.py` module docstring.
+
 Prompt and tool-description additions are expensive and near-irreversible:
 every token is paid on every request, and text accretes because additions
 are easy to justify and nobody dares remove them. Before adding anything,

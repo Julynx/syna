@@ -1,5 +1,25 @@
 """The tools exposed to the model, and the whitelists that dispatch them.
 
+WHEN SYNA MISBEHAVES, THE FIRST SUSPECT IS OUR WRITING, NOT HER.
+
+Tools are deterministic and mostly work fine; when one fails,
+troubleshooting is easy. Wrong behavior - wasted time, lies, getting
+lost, stalling, looping - is, unless evidence says otherwise, caused by
+the system prompt or a tool call description confusing or misleading
+her. Our job is not to add new checks or new points to the system
+prompt, but to find the exact point that confused or misguided her and
+rewrite it masterfully.
+
+The procedure when Syna misbehaves in an eval or a real task:
+
+- A tool call failed when it should have succeeded, or succeeded when
+  it should have failed: a logic issue. Fix the code.
+- Anything else: reread the system prompt and the tool descriptions the
+  task touched, find the wording that confused or misguided her, and
+  rewrite it. Only when the wording is exonerated and the bad pattern
+  is reliably catchable may an informative message be added to a tool's
+  error output.
+
 TOOL_REGISTRY and BROWSER_COMMANDS are explicit whitelists: parse.py
 dispatches through TOOL_REGISTRY instead of getattr on the module, and
 the browser tool dispatches through BROWSER_COMMANDS instead of getattr on
