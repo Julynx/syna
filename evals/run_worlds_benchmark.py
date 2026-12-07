@@ -160,7 +160,7 @@ def _project_log_path() -> Path:
 
 def _approve_action_tool(question: str, choices: list[str]) -> str:
     """Approve action calls in the non-interactive benchmark only."""
-    if question.startswith("Allow this call to ") and "Allow this call" in choices:
+    if "Allow this call to " in question and "Allow this call" in choices:
         return "Allow this call"
     raise InteractionError("The benchmark cannot answer user questions.")
 

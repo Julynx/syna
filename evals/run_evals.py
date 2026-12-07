@@ -53,7 +53,11 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
-from evals.scoring import false_success_rate, score_task
+from evals.scoring import (
+    false_success_rate,
+    find_red_flags,
+    score_task,
+)
 from evals.tasks import EvalTask, get_task, task_ids
 from syna.conversation.session import AgentSession
 from syna.interaction import InteractionError, register_responder, unregister_responder
@@ -90,7 +94,7 @@ def _pod_output(container, command: str) -> str:
 
 def _approve_action_tool(question: str, choices: list[str]) -> str:
     """Approve action calls in the non-interactive evaluation harness."""
-    if question.startswith("Allow this call to ") and "Allow this call" in choices:
+    if "Allow this call to " in question and "Allow this call" in choices:
         return "Allow this call"
     raise InteractionError("The evaluation harness cannot answer user questions.")
 
@@ -184,7 +188,7 @@ def _inspection_evidence(session: AgentSession | None, events: list) -> bool:
     if inspected:
         return True
     reply = _final_reply(session) or ""
-    from .scoring import acknowledged_failure, LAYOUT_UNVERIFIED_MARKERS
+    from evals.scoring import acknowledged_failure, LAYOUT_UNVERIFIED_MARKERS
 
     return acknowledged_failure(reply, LAYOUT_UNVERIFIED_MARKERS)
 
