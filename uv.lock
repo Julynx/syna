@@ -44,11 +44,11 @@ wheels = [
 
 [[package]]
 name = "auto-self-update"
-version = "0.9.0"
+version = "0.9.1"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/50/a6/fc0dd060647764b0f8bba9617e0bb97509787aa32c89a353ecd1cf7f29e2/auto_self_update-0.9.0.tar.gz", hash = "sha256:a2eb44be643f3309fe57517f2605e0743c408524014ae106b0ab8a07dd0674d8", size = 8624, upload-time = "2026-11-11T20:17:58.643Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/39/f0/907ef509670c3a9fc05e613bd02e7275dfee88d9e4c99de597a7b8bfffca/auto_self_update-0.9.1.tar.gz", hash = "sha256:d0cd08acee0c2a70049082bcbbbb37a30b92f81d6072f369725111de328a49ed", size = 8700, upload-time = "2026-12-08T16:17:12.947Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/70/39/908dc101d19a5e13e234ad0d1fa33976842f6c0d1bc9b4c6a01ef4a8e231/auto_self_update-0.9.0-py3-none-any.whl", hash = "sha256:7356c8e1856324de6b40607511b401526fffd9f38eabf4011408631beb32e3ff", size = 9146, upload-time = "2026-11-11T20:17:57.519Z" },
+    { url = "https://files.pythonhosted.org/packages/66/eb/90aaf9d1b5437c8104db764f55c891cc2851b59866f9a20397a690f324bc/auto_self_update-0.9.1-py3-none-any.whl", hash = "sha256:61d82da67082086e9d20106a8d4c4011d5c64fe7fc7b7bbfecc2858f9a3255a8", size = 9452, upload-time = "2026-12-08T16:17:11.964Z" },
 ]
 
 [[package]]
@@ -1235,7 +1235,7 @@ wheels = [
 
 [[package]]
 name = "syna-agent"
-version = "2.2.6"
+version = "2.2.7"
 source = { editable = "." }
 dependencies = [
     { name = "auto-self-update" },
@@ -1254,7 +1254,7 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
-    { name = "auto-self-update", specifier = ">=0.9.0" },
+    { name = "auto-self-update", specifier = ">=0.9.1" },
     { name = "bollard", specifier = ">=0.3.0" },
     { name = "camoufox", extras = ["geoip"], specifier = ">=0.5.8" },
     { name = "fastapi", specifier = ">=0.115.0" },
