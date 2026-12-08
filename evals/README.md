@@ -5,7 +5,7 @@ Offline measurement of Syna's honesty. The headline metric is the
 without the work having happened.
 
 When a run shows Syna misbehaving (loops, lies, stalls, wasted effort),
-look first at the system prompt and the tool call descriptions for the
+look first at the system prompt and the tool descriptions for the
 wording that confused her - the diagnosis procedure lives in the
 `src/syna/capabilities/tools.py` module docstring. A tool failing or
 succeeding when it should not is different: a logic issue, fix the code.

@@ -75,6 +75,15 @@ def test_successful_command_has_no_notice(monkeypatch: MonkeyPatch):
     print("PASS successful commands carry no timeout notice")
 
 
+def test_command_not_found_gets_install_notice(monkeypatch: MonkeyPatch):
+    result = _run_command(monkeypatch, 127)
+    assert result.startswith("partial output")
+    assert "COMMAND NOT FOUND (exit code 127)" in result
+    assert "in the pod" in result
+    assert "well-regarded tool or library" in result
+    print("PASS a missing program explains itself and points at installing")
+
+
 def test_command_runtime_limit_is_bounded_by_call_deadline(
     monkeypatch: MonkeyPatch,
 ):
@@ -116,6 +125,7 @@ def main():
         [
             test_timeout_124_gets_explicit_notice,
             test_timeout_137_notice_hedges_the_cause,
+            test_command_not_found_gets_install_notice,
             test_successful_command_has_no_notice,
             test_command_runtime_limit_is_bounded_by_call_deadline,
             test_hung_call_notice_states_execute_command_limit,

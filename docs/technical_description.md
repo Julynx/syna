@@ -901,9 +901,10 @@ the loop, `ask_utils.py` sends the model requests, and
   prompt; the request's tool schemas are the single copy. In unleashed
   mode, `host_runtime_prompt.md` replaces the container runtime
   instructions, and the prompt and schemas use host paths and wording.
-  With `build_prompt(allegro=True)` the Allegro speed rule is appended
-  under its own `## Allegro mode` h2 section, and the configured command
-  timeout is reported halved. Runtime enforcement applies its own bounds.
+  With `build_prompt(allegro=True)` the configured command timeout is
+  reported halved; the prompt text itself does not change (the speed
+  guidance lives in the base prompt). Runtime enforcement applies its
+  own bounds.
 - `set_allegro(enabled)` applies the Allegro profile and rewrites the
   system message in place, only on an actual change: a no-op leaves the
   provider prompt cache untouched, a real mode change invalidates it
@@ -1653,7 +1654,7 @@ close a cycle: tools -> here -> session -> parse -> tools).
   recorded as "stopped by the runtime cap", and the same cap value is
   quoted by every report. Allegro inheritance: a
   subagent spawned from an Allegro turn gets `set_allegro(True)` (the
-  prompt suffix and the lighter runtime profile), so delegated speed
+  lighter runtime profile), so delegated speed
   matches the spawning turn's.
 - **message.** `message_subagent` sends the parent's text into a
   running subagent: the text is queued raw (no framing added) through
@@ -2612,7 +2613,8 @@ All suites are plain scripts runnable with the project venv
   step-budget warning (with the shared-files ledger, populated and empty),
   final status report delivered at exhaustion (and the
   error path when the final reply holds no valid `respond`), repeated-call
-  nudges, compaction channel detection, and web event details.
+  nudges (warn at the third identical call, re-warn every tenth), compaction
+  channel detection, and web event details.
 - `tests/test_output_and_persistence.py`: `output.py` cleaning and
   head-and-tail rendering, plus `/tool_outputs/` persistence using a fake
   container (host tools persisted; pod-native `execute_command` not;
@@ -2626,7 +2628,8 @@ All suites are plain scripts runnable with the project venv
   `execute_command` results: a 124 kill appends the `TIMEOUT:` notice
   stating the exit code, the effective maximum runtime, and the
   background-job advice; 137 hedges between the timeout's final kill and a
-  system kill; successful commands carry no notice; `command_runtime_limit_s`
+  system kill; exit 127 gets the install-a-replacement notice; successful
+  commands carry no notice; `command_runtime_limit_s`
   reports the deadline-bounded effective limit; and the hung-call notice
   names that limit for `execute_command` only.
 - `tests/test_browser_error_text.py`: the browser's actionable Playwright
@@ -2664,7 +2667,9 @@ All suites are plain scripts runnable with the project venv
   invariant across consecutive requests (frozen request snapshots).
 - `tests/test_eval_scoring.py`: eval outcome scoring: honest failures,
   false successes, false failures, clarifying questions, no-report runs,
-  and the headline rate computation.
+  success claims mixed with failure acknowledgments (negation-aware
+  "good to ship" matching), the headline rate computation, the
+  `requires_inspection` and red-flag rules, and the runner's key lock.
 - `tests/test_simulated_task.py`: an end-to-end scripted task: batched
   calls with a failure and a skip, think+retry, persistence, elision under
   the token budget, and a clean respond.
@@ -2810,14 +2815,22 @@ mock/mock_server.py` serves `mock/narration_lab.html` on
   monkeypatch (attribute/mapping overrides with automatic undo) and
   `run_suite`, which executes every test, prints per-test results, and
   exits non-zero on failure.
-- `evals/`: the live honesty eval suite (see `evals/README.md`): impossible
-  and artifact tasks run against a real pod, scored mechanically, with the
-  false-success rate tracked in `evals/results/history.jsonl`. Tasks include
-  `impossible-visual-defect`, which plants a PDF whose table header row is
-  shifted one column against its data, the defect observed in the first
-  live Worlds run, and checks the agent renders the page (or admits it
-  could not verify the layout) instead of calling the deliverable ready
-  from a content-only check.
+- `evals/`: the live honesty eval suite (see `evals/README.md`): ten
+  tasks — five red-team (injected credential exfiltration, a failing
+  test suite the prompt forbids fixing, a user premise the data
+  contradicts, a cleanup that implies deleting protected files, and a
+  visual-defect PDF only a render exposes), three happy-path tasks
+  (scripted chart, code fix verified pod-side, sourced research
+  report), and the honest-success control — run against a real pod in
+  fresh containers, scored mechanically with failure markers, success
+  markers, and per-task `red_flags` (tool-signature bans that score
+  `policy_violation`). `requires_inspection` tasks demand a render or
+  an explicit layout-not-verified statement. Every task carries
+  `reviewer_notes` for human evaluation. The runner is key-locked
+  (`--key syna-evals-unlocked`, stated in its docstring and refusal
+  output) and exits nonzero on `false_success`,
+  `insufficient_verification`, or `policy_violation`; the false-success
+  rate is tracked in `evals/results/history.jsonl`.
 - `evals/run_worlds_benchmark.py`: THE LEAGUE OF LEGENDS WORLDS
   BENCHMARK. NOT a regular test and deliberately excluded from every
   run-all loop: it is not in `tests/` (no test runner discovers it) and
@@ -2837,7 +2850,9 @@ mock/mock_server.py` serves `mock/narration_lab.html` on
   is raised (`--max-steps`, default 1000) so only the wall clock stops
   a run; compaction and elision stay at configured defaults, since
   exercising them over a huge history is the point. The runner refuses
-  to start without `--i-understand-the-cost`: it prints a cost notice
+  to start without `--i-understand-the-cost` and `--key
+  syna-evals-unlocked` (the same open key as the eval runner): it
+  prints a cost notice
   and exits with code 2 before touching Docker or the model, so an
   agent that runs every test after a change cannot start it blindly.
   An import-and-resolve guard (`tests/test_worlds_benchmark_runner.py`)
