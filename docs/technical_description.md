@@ -292,8 +292,8 @@ unless evidence says otherwise, caused by the system prompt or a tool
 call description confusing or misleading her. Find the exact point that
 did it and rewrite it; adding new checks or new prompt text is the last
 resort, not the fix. A tool call failing or succeeding when it should not
-is different: a logic issue, fix the code. The full procedure lives in
-the `tools.py` module docstring.
+is different: a logic issue, fix the code. The full procedure and the
+writing playbook live in `docs/prompt_doctrine.md`.
 
 Prompt and tool-description additions are expensive and near-irreversible:
 every token is paid on every request, and text accretes because additions

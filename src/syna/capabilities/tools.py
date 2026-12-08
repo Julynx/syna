@@ -18,7 +18,9 @@ The procedure when Syna misbehaves in an eval or a real task:
   task touched, find the wording that confused or misguided her, and
   rewrite it. Only when the wording is exonerated and the bad pattern
   is reliably catchable may an informative message be added to a tool's
-  error output.
+  error output. The full playbook with the failure patterns and examples
+  from real runs lives in `docs/prompt_doctrine.md`; read it before
+  editing any model-facing text.
 
 TOOL_REGISTRY and BROWSER_COMMANDS are explicit whitelists: parse.py
 dispatches through TOOL_REGISTRY instead of getattr on the module, and
