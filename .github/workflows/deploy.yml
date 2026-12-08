@@ -16,10 +16,6 @@ concurrency:
 
 jobs:
   build:
-    # The workflow deploys ./website; skip cleanly when the repository has
-    # no website folder (a missing path makes the artifact upload produce
-    # nothing and the deploy step fail on every push).
-    if: hashFiles('website/**') != ''
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
