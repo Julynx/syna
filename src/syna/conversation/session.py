@@ -333,10 +333,12 @@ def build_prompt(allegro: bool = False):
             " directory (for example `notes/progress.md`)",
         )
         prompt = prompt.replace(
-            "Embed them with Markdown and an absolute path under"
-            " `/workspace/`, for example `![chart](/workspace/images/chart.png)`.",
-            "Embed them with Markdown and an absolute host path, and the"
-            " web UI will render images from the launch directory inline.",
+            "You can embed images in your responses using Markdown syntax"
+            " with absolute paths under `/workspace/`, for example"
+            " `![chart](/workspace/images/chart.png)`.",
+            "You can embed images in your responses using Markdown syntax"
+            " with absolute host paths, and the web UI will render images"
+            " from the launch directory inline.",
         )
     elif shared_dir_entries():
         prompt = prompt.replace("{{POD_SHARED_PATH}}", POD_SHARED_DIR)
