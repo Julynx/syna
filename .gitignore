@@ -25,6 +25,9 @@ evals/results/
 # Regenerated diagnostic output
 scripts/web_search_diagnosis.jsonl
 
+# Local dev notes, never published
+docs/improvement_backlog.md
+
 # Linter cache
 .ruff_cache/
 
