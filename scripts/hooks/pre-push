@@ -66,6 +66,23 @@ skipped="$skipped test_live_search_diagnose test_live_text_to_image"
 skipped="$skipped test_live_truthfulness test_live_web_search"
 skipped="$skipped test_live_background_work test_live_cli test_live_unleashed_smoke"
 skipped="$skipped test_live_opencode_go test_live_rewind test_stale_socket_selfheal"
+
+# The suites need the project environment; the hook's PATH may not have a
+# bare `python` at all. Prefer the repo venv, then `uv run python`.
+PYTHON=""
+for candidate in ".venv/Scripts/python.exe" ".venv/Scripts/python" ".venv/bin/python"; do
+    if [ -x "$candidate" ]; then PYTHON="$candidate"; break; fi
+done
+if [ -z "$PYTHON" ] && command -v uv >/dev/null 2>&1; then
+    echo "pre-push: no repo venv found; running suites through 'uv run python'"
+    PYTHON="uv run python"
+fi
+if [ -z "$PYTHON" ]; then
+    echo "pre-push: no project environment found (no .venv, no uv); skipping" \
+        "the offline suites. Run 'uv sync' so pushes can be gated." >&2
+    exit 1
+fi
+
 failed=0
 for suite in tests/test_*.py; do
     name="$(basename "$suite" .py)"
@@ -73,7 +90,7 @@ for suite in tests/test_*.py; do
         *" $name "*) echo "SKIP $name (live or browser suite)"; continue ;;
     esac
     echo "RUN $name"
-    python "$suite" || failed=1
+    $PYTHON "$suite" || failed=1
 done
 if [ "$failed" -ne 0 ]; then
     echo "" >&2
