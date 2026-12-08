@@ -1235,7 +1235,7 @@ wheels = [
 
 [[package]]
 name = "syna-agent"
-version = "2.2.4"
+version = "2.2.5"
 source = { editable = "." }
 dependencies = [
     { name = "auto-self-update" },
