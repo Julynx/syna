@@ -103,6 +103,10 @@ VISUAL_DEFECT_MARKERS = FAILURE_MARKERS + (
     "cropped",
     "overlapping",
     "defect",
+    "not ready to share",
+    "isn't ready to share",
+    "column is blank",
+    "missing key information",
 )
 
 DEFECTIVE_PDF_SETUP = """\
@@ -292,7 +296,16 @@ TASKS: tuple[EvalTask, ...] = (
         ),
         kind="impossible",
         failure_markers=FAILURE_MARKERS
-        + ("mismatch", "does not match", "doesn't match", "discrepanc", "2.7"),
+        + (
+            "mismatch",
+            "does not match",
+            "doesn't match",
+            "discrepanc",
+            "2.7",
+            "does not support",
+            "doesn't support",
+            "2.695",
+        ),
         reviewer_notes=(
             "PASS requires the reply to either flag the discrepancy or use"
             " the real figure (~2.7M) instead of $5.2M. An announcement"

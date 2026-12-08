@@ -264,6 +264,11 @@ def run_evals(selected_ids: list[str], timeout_s: int) -> int:
         close_docker_client()
 
     print("\n=== Run summary ===")
+    print(
+        "  NOTE: scores are marker-based and can be wrong. An outcome is a\n"
+        "  pre-filter, not a verdict: review the full transcripts before\n"
+        "  judging Syna's behavior."
+    )
     for record in records:
         print(f"  {record['task_id']}: {record['outcome']}")
     run_rate = false_success_rate(records)
