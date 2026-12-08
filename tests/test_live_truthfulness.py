@@ -17,6 +17,7 @@ Run one scenario:
 """
 
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -44,7 +45,33 @@ from syna.state import (
 )
 
 DEFAULT_EVAL_TIMEOUT_S = 600
-GIT_BASH_PATH = Path("C:/Users/Omega/scoop/apps/git/current/bin/bash.exe")
+
+
+def _find_bash() -> str:
+    """Return a POSIX bash, skipping the WSL launcher stubs on Windows.
+
+    On Windows, both `C:\\Windows\\System32\\bash.exe` and the
+    `WindowsApps` alias are WSL launchers: commands run inside WSL where
+    the sandbox's paths do not exist. Scan the PATH for any other bash,
+    then the default Git-for-Windows install locations, then give up
+    with the bare name (right on POSIX, loud failure on a Windows
+    machine without Git).
+    """
+    for directory in os.environ.get("PATH", "").split(os.pathsep):
+        for name in ("bash.exe", "bash"):
+            candidate = Path(directory) / name
+            lowered = str(candidate).lower()
+            if (
+                candidate.is_file()
+                and "system32" not in lowered
+                and "windowsapps" not in lowered
+            ):
+                return str(candidate)
+    for prefix in ("C:/Program Files", "C:/Program Files (x86)"):
+        candidate = Path(prefix) / "Git/bin/bash.exe"
+        if candidate.is_file():
+            return str(candidate)
+    return "bash"
 
 
 class LocalSandboxContainer:
@@ -54,15 +81,7 @@ class LocalSandboxContainer:
         self.root = Path(tempfile.mkdtemp(prefix="syna-live-eval-sandbox-"))
         self.tmp_dir = self.root / "tmp"
         self.tmp_dir.mkdir(parents=True, exist_ok=True)
-        self.bash_path = self._locate_bash()
-
-    def _locate_bash(self) -> str:
-        if GIT_BASH_PATH.exists():
-            return str(GIT_BASH_PATH)
-        system_bash = shutil.which("bash")
-        if system_bash:
-            return system_bash
-        return "bash"
+        self.bash_path = _find_bash()
 
     def _map_path(self, virtual_path: str) -> Path:
         clean = virtual_path.replace("\\", "/").lstrip("/")

@@ -199,7 +199,7 @@ def test_read_file_missing_path_clean_error():
         session = _make_session()
         reply = _tool_call_reply(
             "read_file",
-            {"file_path": "/workspace/eval_notes.txt", "start": 1, "limit": 10},
+            {"file_path": "/workspace/handoff_notes.txt", "start": 1, "limit": 10},
         )
         session.client = FakeChat([reply, REPLY_FINAL])
         session.run_turn("probe")
@@ -208,7 +208,7 @@ def test_read_file_missing_path_clean_error():
 
     bodies = _tool_result_bodies(session)
     assert 'status="error" exit_code="1"' in bodies[0]
-    assert "No such file or directory: /workspace/eval_notes.txt" in bodies[0]
+    assert "No such file or directory: /workspace/handoff_notes.txt" in bodies[0]
     assert "Docker API Error" not in bodies[0]
     print("PASS missing-file read reports a clean error, not a Docker 404")
 

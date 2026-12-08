@@ -82,7 +82,7 @@ continues to use the container path.
 - CI (`.github/workflows/tests.yml`): every push and pull request runs the
   offline test suites on Python 3.12 in an isolated `SYNA_HOME` seeded with
   the bundled `config.json` and a dummy API key, skipping the browser and
-  live-API suites, then checks `ruff format`.
+  live-API suites, then gates on `ruff check` and `ruff format --check`.
 - Install from PyPI with `uv tool install syna-agent` (or
   `pip install syna-agent`); for development, `uv sync`; Python >= 3.12
   required.
