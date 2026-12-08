@@ -6,7 +6,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
-from _runner import MonkeyPatch, run_suite
+from _runner import run_suite
 
 from syna.capabilities import processes, tools
 from syna.capabilities.processes import PodRegistry, ProcessRecord

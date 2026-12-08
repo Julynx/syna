@@ -185,7 +185,6 @@ class FakeHTTPError(Exception):
 
 
 def test_friendly_go_error_classification(monkeypatch):
-    import syna.config as config_module
     import syna.ask_utils as ask_utils_module
     from syna.ask_utils import friendly_go_error
 
@@ -609,12 +608,14 @@ def test_load_go_allowance_skips_off_go_and_caches(monkeypatch):
     monkeypatch.setattr(session_module, "_go_allowance_cache", None)
     monkeypatch.setattr(session_module, "_go_allowance_fetched_at", time.monotonic())
 
-    def exploding_fetch(api_key):
+    def exploding_fetch_after_expiry(api_key):
         raise AssertionError(
             "a failed attempt must wait out the TTL, not retry per request"
         )
 
-    monkeypatch.setattr(session_module, "_fetch_go_allowance", exploding_fetch)
+    monkeypatch.setattr(
+        session_module, "_fetch_go_allowance", exploding_fetch_after_expiry
+    )
     assert session_module.load_go_allowance() is None, (
         "a struggling endpoint is asked at most once per TTL"
     )

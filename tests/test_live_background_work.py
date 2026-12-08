@@ -46,7 +46,6 @@ if not _live_key_present():
 
 from syna.capabilities import tools
 from syna.capabilities.processes import registry_for
-from syna.capabilities.subagents import SubagentRecord
 from syna.state import (
     create_container,
     destroy_container,
@@ -170,7 +169,7 @@ def main():
         )
 
         # 5. Real subagent, natural completion.
-        result = tools.subagent(
+        tools.subagent(
             "spawn",
             {"goal": "Reply with exactly the single word: ready", "name": "live-quick"},
         )

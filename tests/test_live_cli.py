@@ -240,7 +240,6 @@ def main():
         except Exception:
             pass
 
-    joined = "\n".join(said)
     replies = [e["content"] for e in events if e.get("type") == "model_message"]
 
     report(

@@ -96,7 +96,7 @@ PGID_WAIT_S = 4.0
 # the process watcher raced a tool call's exec). All pod calls in the
 # codebase go through the shared helpers in `pod_io`; this module
 # re-exports them for `subagents.py`.
-from ..pod_io import pod_copy_to, pod_exec  # noqa: F401  (re-export)
+from ..pod_io import pod_copy_to, pod_exec  # noqa: E402,F401  (re-export)
 
 
 @dataclass

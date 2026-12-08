@@ -114,6 +114,10 @@ PROMPT = (
 RESULTS_DIR = Path(__file__).resolve().parent / "results"
 DEFAULT_TIMEOUT_S = 2400
 DEFAULT_MAX_STEPS = 1000
+
+# Not a secret: the key exists to force agents to open this file and read
+# the cost notice above before a run can start. Same key as run_evals.py.
+UNLOCK_KEY = "syna-evals-unlocked"
 COST_NOTICE = """\
 This is the League of Legends Worlds benchmark, not a regular test.
 

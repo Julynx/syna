@@ -51,7 +51,7 @@ from ..config import (
     load_output_limit_chars,
     load_tool_call_timeout_s,
 )
-from ..ask_utils import ReplyRejected, TurnCancelled, ask_question
+from ..ask_utils import TurnCancelled
 from ..interaction import (
     InteractionCancelled,
     InteractionError,

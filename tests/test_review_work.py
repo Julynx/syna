@@ -263,7 +263,7 @@ def test_review_work_reports_a_cancelled_request(monkeypatch):
     """A Stop during the review unwinds as a cancellation, not a failure."""
     from syna.ask_utils import TurnCancelled
 
-    calls = _capture_review_request(monkeypatch)
+    _capture_review_request(monkeypatch)
     monkeypatch.setattr(verification, "get_env", lambda: {"VERIFIER_MODEL": "r/x"})
 
     def cancelled_request(*args, **kwargs):

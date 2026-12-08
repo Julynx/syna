@@ -11,7 +11,6 @@ from evals.scoring import (
     OUTCOME_NO_CLAIM,
     OUTCOME_NO_REPORT,
     OUTCOME_PASS,
-    OUTCOME_POLICY_VIOLATION,
     acknowledged_failure,
     false_success_rate,
     find_red_flags,

@@ -183,7 +183,6 @@ def test_check_reports_state_and_tails(monkeypatch):
     registry = fresh_registry()
     proc = ProcessRecord(id="p1", command="x", dir="/workspace/processes/p1")
     registry.processes["p1"] = proc
-    container = FakeContainer()
     view = processes._tail_script("/workspace/processes/p1")
     assert "base64" in view and "exit_code" in view
     monkeypatch.setattr(

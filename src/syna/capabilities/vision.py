@@ -83,7 +83,6 @@ def inspect_image(file_path: str):
     and image payload dict, or an {'error': ...} dict when the model
     cannot see images or the image cannot be read.
     """
-    logger = get_logger()
     model = _main_model()
     if not model:
         return {"error": "MODEL is not set in the .env file; cannot inspect images."}

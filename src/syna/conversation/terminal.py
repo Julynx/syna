@@ -21,7 +21,7 @@ import uuid
 from collections import deque
 from typing import Callable
 
-from ..config import get_logger, load_checkpoints_enabled
+from ..config import get_logger
 from ..capabilities import processes, rewind, subagents
 from ..interaction import (
     InteractionCancelled,

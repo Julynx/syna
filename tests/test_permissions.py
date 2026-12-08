@@ -17,10 +17,6 @@ from syna.permissions import (
 )
 from syna.capabilities.tools import TOOL_REGISTRY
 from syna.permissions import (
-    ACTION_TOOL_NAMES,
-    DEFAULT_TOOL_PERMISSIONS,
-    WORKFLOW_TOOL_NAMES,
-    normalize_tool_permissions,
     permission_for,
 )
 from syna.protocol import parse

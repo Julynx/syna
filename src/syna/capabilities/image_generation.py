@@ -17,7 +17,6 @@ import httpx
 from ..config import (
     DEFAULT_IMAGE_GENERATION_ENABLED,
     DEFAULT_IMAGE_MODEL,
-    DEFAULT_REQUEST_TIMEOUT_MS,
     get_env,
     get_logger,
     load_config,

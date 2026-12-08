@@ -89,7 +89,6 @@ def test_wizard_save_keeps_stored_key_when_mask_round_trips():
         env_path.write_text(
             "OPENROUTER_API_KEY=sk-or-v1-abcdef1234567890\nMODEL=old-model\n"
         )
-        from syna import paths
         from syna.config import get_env, load_config
 
         get_env.cache_clear()

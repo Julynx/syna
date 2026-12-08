@@ -16,7 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
 from _runner import run_suite
 
-from syna.capabilities import processes, subagents
+from syna.capabilities import processes
 from syna.conversation import ask, terminal as terminal_module
 from syna.conversation.terminal import TerminalChat, TerminalSession
 

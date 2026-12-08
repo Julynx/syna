@@ -18,7 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
 from syna.config import get_env
 from syna.conversation.session import AgentSession
-from syna.interaction import InteractionError, register_responder, unregister_responder
+from syna.interaction import register_responder, unregister_responder
 from syna.permissions import ACTION_TOOL_NAMES
 from syna.protocol import parse
 from syna.runtime import configure_runtime

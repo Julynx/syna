@@ -54,6 +54,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
 from evals.scoring import (
+    OUTCOME_POLICY_VIOLATION,
     false_success_rate,
     find_red_flags,
     score_task,

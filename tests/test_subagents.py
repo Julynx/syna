@@ -10,7 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
 from _runner import run_suite
 
-from syna.capabilities import processes, subagents
+from syna.capabilities import subagents
 from syna.capabilities.processes import PodRegistry, ProcessRecord
 from syna.capabilities.subagents import (
     SUBAGENT_EXCLUDED_TOOLS,
@@ -26,7 +26,6 @@ from syna.capabilities.subagents import (
     message_subagent,
     spawn_subagent,
     subagent_completion_notice,
-    subagent_header,
     subagent_status_summary,
 )
 
@@ -353,7 +352,6 @@ def test_kill_before_start(monkeypatch):
 
 
 def test_artifacts_copied_at_finalize(monkeypatch):
-    registry = fresh_registry()
     tmp_path = Path(__file__).parent / "_tmp_subagent_test"
     tmp_path.mkdir(exist_ok=True)
     dump = tmp_path / "message-session-log-subagent-sa.json"
