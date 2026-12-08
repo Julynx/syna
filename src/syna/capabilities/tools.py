@@ -202,24 +202,12 @@ def _command_timeout_notice(exit_code: int, timeout_s: int) -> str:
     )
 
 
-# Assembled from chr(60) so this source file never carries the raw marker sequence:
-# some parsers treat that sequence in plain text as a tool call, which is exactly what this guard exists to catch.
-_PHANTOM_TOOL_CALL = re.compile(chr(60) + "tool_call" + chr(62) + r"([\w.]+)")
-
-
 def think(thought: str):
     """
     Record reasoning that must remain visible later in the task, such as a plan, a surprising conclusion, or an evidence check. This is not a message to the user. Call it alongside other tools when useful; a `think`-only turn is valid but costs an extra round-trip.
 
     - `thought` (string, required): The note to record.
     """
-    phantom = _PHANTOM_TOOL_CALL.search(thought)
-    if phantom:
-        return (
-            f"(noted) The thought text embedded a tool call ({phantom.group(1)});"
-            " embedded tool calls are never executed. Emit it as a real tool"
-            " call instead."
-        )
     return "(noted)"
 
 

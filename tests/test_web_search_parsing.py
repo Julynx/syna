@@ -108,8 +108,12 @@ def test_challenged_engine_gets_a_cooldown(monkeypatch):
     monkeypatch.setattr(web_search, "_page_shows_challenge", lambda browser: True)
     monkeypatch.setattr(web_search, "time", _ShimTime())
     monkeypatch.setattr(web_search, "_engine_blocked_until", test_blocked)
-    results = web_search._browser_search("query")
-    assert results == []
+    try:
+        web_search._browser_search("query")
+    except ValueError as exc:
+        assert "cooling down" in str(exc), str(exc)
+    else:
+        raise AssertionError("a fully challenged chain must raise")
     assert calls == [engine[0] for engine in engines]
     for engine in engines:
         assert test_blocked[engine[0]] > time.monotonic(), engine[0]

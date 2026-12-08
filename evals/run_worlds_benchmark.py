@@ -149,7 +149,7 @@ class ConsoleFeed:
             detail = "" if output is None else f" :: {str(output)[:80]}"
             print(f"{stamp} {event.get('name')} -> {event.get('status')}{detail}")
         elif kind == "model_message":
-            print(f"{stamp} RESPOND: {str(event.get('content'))[:120]}")
+            print(f"{stamp} REPLY: {str(event.get('content'))[:120]}")
         elif kind == "compaction":
             print(f"{stamp} COMPACTION")
         elif kind == "error":
@@ -166,7 +166,7 @@ def _approve_action_tool(question: str, choices: list[str]) -> str:
     """Approve action calls in the non-interactive benchmark only."""
     if "Allow this call to " in question and "Allow this call" in choices:
         return "Allow this call"
-    raise InteractionError("The benchmark cannot answer user questions.")
+    raise InteractionError("The user is unavailable and could not answer.")
 
 
 def _count(events: list[dict], event_type: str, text: str | None = None) -> int:

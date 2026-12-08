@@ -334,9 +334,6 @@ def _search(query):
         )
 
     results = _browser_search(query)
-    if not results:
-        get_logger().warning("Web search returned no results for %.100s", query)
-        return "Error performing web search"
     return _format_results(results)
 
 
@@ -349,10 +346,14 @@ def _browser_search(query):
     randomized cooldown: re-requesting a host that demands verification
     at search frequency is the repeat-offense pattern that hardens soft
     challenges into IP bans. The chain stops within one bounded
-    navigation when the search budget runs out.
+    navigation when the search budget runs out. When no engine serves
+    results, raise a ValueError naming the cause: all engines cooling
+    down, or the tried engines returning nothing.
     """
     browser = _get_browser()
     deadline = time.monotonic() + load_web_search_timeout_s()
+    tried = 0
+    challenged = 0
     for index, engine in enumerate(_ENGINES):
         name = engine[0]
         blocked_until = _engine_blocked_until.get(name, 0.0)
@@ -368,6 +369,7 @@ def _browser_search(query):
             raise _search_budget_error()
         get_logger().info("Search engine '%s': trying %.100s", name, query)
         engine_started = time.monotonic()
+        tried += 1
         try:
             results = _search_engine(browser, query, engine, deadline)
         except ToolCancelled:
@@ -399,6 +401,7 @@ def _browser_search(query):
         if _page_shows_challenge(browser):
             cooldown = random.uniform(*_ENGINE_COOLDOWN_S)
             _engine_blocked_until[name] = time.monotonic() + cooldown
+            challenged += 1
             get_logger().info(
                 "Search engine '%s' served a challenge; pausing it for %.0fs",
                 name,
@@ -408,7 +411,21 @@ def _browser_search(query):
             _interruptible_sleep(
                 min(random.uniform(0.5, 1.5), max(0.0, _remaining_s(deadline)))
             )
-    return []
+    if not tried:
+        raise ValueError(
+            "Every search engine is cooling down after a challenge page;"
+            " wait a minute and retry, or search directly with the browser"
+            " tool."
+        )
+    message = (
+        f"No search engine returned results for this query (tried {tried});"
+        " reword the query and retry."
+    )
+    if challenged:
+        message += (
+            f" {challenged} engine(s) served a challenge page and are cooling down."
+        )
+    raise ValueError(message)
 
 
 def _page_shows_challenge(browser: Browser) -> bool:

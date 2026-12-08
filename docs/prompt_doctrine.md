@@ -113,9 +113,9 @@ Rules learned:
   decorations.
 - **No harness internals.** The result format is obvious from the first
   real call. The harness teaches its own mechanics at the moment they
-  matter (the TIMEOUT notice, the permission error, the phantom-call
-  notice). The prompt should not pre-explain what she will instantly
-  see.
+  matter (the TIMEOUT notice, the permission error, the exit-127
+  install notice). The prompt should not pre-explain what she will
+  instantly see.
 - **Values outrank speed.** The ordering of the sections embodies it:
   honesty and protection before effectiveness. If any text ever pushes
   efficiency against safety or honesty, it lies about the hierarchy.

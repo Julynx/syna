@@ -163,10 +163,16 @@ def test_all_engines_broken_degrades_gracefully():
     original_engines = web_search._ENGINES
     web_search._ENGINES = (BROKEN_ENGINE,)
     try:
-        results = web_search.search(QUERY, delay_s=0.1)
+        web_search.search(QUERY, delay_s=0.1)
+    except ValueError as exc:
+        message = str(exc)
+        assert "reword" in message or "cooling down" in message, message
+    else:
+        raise AssertionError(
+            "an exhausted engine chain must raise, not return a vague string"
+        )
     finally:
         web_search._ENGINES = original_engines
-    assert results == "Error performing web search"
 
 
 def main():

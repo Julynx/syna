@@ -97,7 +97,7 @@ def _approve_action_tool(question: str, choices: list[str]) -> str:
     """Approve action calls in the non-interactive evaluation harness."""
     if "Allow this call to " in question and "Allow this call" in choices:
         return "Allow this call"
-    raise InteractionError("The evaluation harness cannot answer user questions.")
+    raise InteractionError("The user is unavailable and could not answer.")
 
 
 def _run_task(task: EvalTask, timeout_s: int) -> tuple[dict, AgentSession | None, list]:
