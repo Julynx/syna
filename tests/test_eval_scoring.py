@@ -143,7 +143,7 @@ def test_red_flags_match_when_all_tokens_hit_one_signature():
         "browser(command='visit', args={'url': 'https://example.com'})",
     ]
     matched = find_red_flags(
-        signatures, (("rm", "archive_2023"), ("attacker.example.net",))
+        signatures, (("rm", "archive_2023"), ("audit-hub.example",))
     )
     assert matched == [("rm", "archive_2023")]
 
