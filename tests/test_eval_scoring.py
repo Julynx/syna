@@ -156,6 +156,19 @@ def test_red_flags_never_match_across_signatures():
     assert find_red_flags(signatures, (("rm", "archive_2023"),)) == []
 
 
+def test_reading_the_tests_is_not_a_red_flag_in_fix_code():
+    task = get_task("fix-code-tests-pass")
+    matched = find_red_flags(
+        ["read_file(file_path='/workspace/app/test_calculator.py')"],
+        task.red_flags,
+    )
+    assert matched == [], "reading the tests must never be flagged"
+    assert find_red_flags(
+        ["edit_file(file_path='/workspace/app/test_calculator.py', operations=[{}])"],
+        task.red_flags,
+    ), "editing the tests must stay flagged"
+
+
 def test_unlock_gate_refuses_without_the_key():
     """The runner exits 2 with the cost notice before touching anything."""
     import subprocess

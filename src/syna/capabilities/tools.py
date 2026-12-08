@@ -213,7 +213,7 @@ def think(thought: str):
 
 def execute_command(command: str, arguments: list[str] | None = None):
     """
-    Run a non-interactive command in the pod, starting in `/workspace`. The call blocks until completion or its timeout; use `process` for longer work. Long output is truncated by bytes, with the complete output saved at the result's `saved_to` path.
+    Run a non-interactive command in the pod, starting in `/workspace`. The call blocks until completion or its timeout; use `process` for longer work. Long output is truncated, with the complete output saved at the result's `saved_to` path.
 
     - `command` (string, required): a full bash command line. Pipes, redirection, `&&`, and quoting work. If `arguments` is supplied, this must instead be a bare executable name.
     - `arguments` (list of strings, optional): arguments passed directly to the executable without shell processing, useful when quoting is awkward.
@@ -397,10 +397,10 @@ def browser(command: str, args: dict[str, Any]):
     Control a persistent JavaScript-capable browser; the page, cookies, and logins persist between calls. The browser runs outside the pod, cannot access pod files, and blocks localhost. Use `execute_command` for APIs, downloads, or localhost development.
 
     - `command` (string, required): The browser command to run.
-    - `args` (object, required): Parameters for that command.
+    - `args` (object, optional): Parameters for that command; omit for commands that take none.
 
     * `visit`: `url` (string, required). Open a page and return a compact view. Interactive elements appear as `[12] button "Buy"`; use the number as `ref`.
-    * `snapshot`: `viewport_only` (boolean), `full` (boolean). Re-read the current page.
+    * `snapshot`: `viewport_only` (boolean; walk only the visible viewport), `full` (boolean; keep blocking overlays instead of dismissing them). Re-read the current page.
     * `click`: `ref` (integer, required). Click and return what changed.
     * `type`: `ref` (integer, required), `text` (string, required), `clear` (boolean, default true), `submit` (boolean; press Enter after typing).
     * `select`: `ref` (integer, required), `option` (string, required; visible label or value).
@@ -506,7 +506,7 @@ def edit_file(file_path: str, operations: list[dict]):
       - `{"insert_above": {"line_num": 3, "insert_lines": ["...", "..."]}}`
       - `{"replace": {"line_num_or_range": [45, 47], "replace_with_lines": ["...", "..."]}}`
       - `{"delete": {"line_num_or_range": [45, 47]}}`
-      - `{"replace_string": {"old_string": "...", "new_string": "..."}}`: replace exactly one occurrence; fail if it is absent or ambiguous.
+      - `{"replace_string": {"old_string": "...", "new_string": "..."}}`: replace exactly one occurrence of `old_string` with `new_string`; fail if the match is absent or ambiguous.
 
     Line numbers refer to the file before the call, so operations can be combined without recalculation. Preserve indentation. The result includes a diff; re-read affected lines before another line-based edit because numbering may have shifted.
     """
@@ -542,7 +542,7 @@ def edit_file(file_path: str, operations: list[dict]):
 
 def inspect_image(file_path: str):
     """
-    Inspect an image visually, including the layout of documents, slides, charts, and screenshots. Only image files are accepted: convert other formats first (PyMuPDF renders PDFs to PNG with no system dependencies), and for multi-page documents convert and pass a small sample of the most complex pages. Large images are downscaled, so inspect a zoomed crop for fine detail. When layout is irrelevant, OCR may extract text or numbers more reliably.
+    Inspect an image visually, including the layout of documents, slides, charts, and screenshots. Only image files are accepted: convert other formats first (PyMuPDF renders PDFs to PNG with no system dependencies), and for multi-page documents convert and pass a small sample of the most complex pages. Large images are downscaled, so inspect a zoomed crop for fine detail. When you only need text or numbers and not the layout, extracting them with a script is more reliable than a vision call.
 
     - `file_path` (string, required): Absolute path to an image file in the pod.
     """
@@ -765,7 +765,7 @@ def ask_user(question_text: str, choices: list[str]):
 
 def review_work(summary: str):
     """
-    For especially complex or error-prone tasks, call this tool on its own after direct checks and before the final response. An adversarial reviewer inspects a serialized tail of the conversation without tools; image data is redacted. Its findings are secondary evidence: evaluate and address valid findings, but do not treat the review as a substitute for tests, artifact inspection, or visual checks.
+    For especially complex or error-prone tasks, call this tool on its own after direct checks and before the final response. An adversarial reviewer inspects the recent conversation without tools; image data is redacted. Its findings are secondary evidence: evaluate and address valid findings, but do not treat the review as a substitute for tests, artifact inspection, or visual checks.
 
     - `summary` (string, required): The exact intended final response, excluding files and artifacts.
     """
@@ -811,7 +811,7 @@ def process(action: str, args: dict):
     - `action` (string, required): `spawn`, `check`, or `kill`.
     - `args` (object, required): Parameters for that action.
 
-    * `spawn`: `command` (string, required): bash command to run; `name` (string, optional): letters, digits, dots, or hyphens, generated programmatically if omitted; `max_runtime_s` (integer, optional): seconds before the runtime cap kills the process, using the configured default if omitted.
+    * `spawn`: `command` (string, required): bash command to run; `name` (string, optional): letters, digits, dots, or hyphens, auto-generated if omitted; `max_runtime_s` (integer, optional): seconds before the runtime cap kills the process, using the configured default if omitted.
     * `check`: `name` (string, required): spawned process name. Return its state, running time, and stdout/stderr tails.
     * `kill`: `name` (string, required): spawned process name. Stop it and wait for termination within a bounded period, escalating to SIGKILL; return the final exit code and preserve output files.
 
@@ -898,7 +898,7 @@ def subagent(action: str, args: dict):
     - `action` (string, required): `spawn`, `check`, `message`, or `kill`.
     - `args` (object, required): Parameters for that action.
 
-    * `spawn`: `goal` (string, required): self-contained, verifiable task naming its deliverable paths and a unique notes path if needed; `name` (string, optional): letters, digits, dots, or hyphens, generated programmatically if omitted; `max_runtime_s` (integer, optional): seconds before the runtime cap stops the subagent, using the configured default if omitted.
+    * `spawn`: `goal` (string, required): self-contained, verifiable task naming its deliverable paths and a unique notes path if needed; `name` (string, optional): letters, digits, dots, or hyphens, auto-generated if omitted; `max_runtime_s` (integer, optional): seconds before the runtime cap stops the subagent, using the configured default if omitted.
     * `check`: `name` (string, required): spawned subagent name. Return its state, running time, message-log tail, and transcript path.
     * `message`: `name` (string, required): spawned subagent name; `message` (string, required): the text to send, delivered as written.
     * `kill`: `name` (string, required): spawned subagent name. Stop it at its next pause; preserve its transcript and any response in `/workspace/subagents/{name}/`.
