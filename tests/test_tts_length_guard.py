@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
 from _runner import run_suite
 
-import syna.capabilities.tools as tools
+from syna.capabilities import tools
 from syna.capabilities.speech import MAX_TTS_INPUT_CHARS, SpeechError
 from syna.capabilities.tools import text_to_speech
 from syna.protocol.tool_schemas import get_tool_definitions

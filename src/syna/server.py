@@ -19,13 +19,14 @@ import threading
 import time
 import uuid
 from collections import deque
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 from posixpath import basename, normpath
 from types import FrameType
 from typing import Any
 from urllib.parse import quote
 
+import selfupdate
 import uvicorn
 from dotenv import dotenv_values
 from fastapi import (
@@ -46,7 +47,6 @@ from fastapi.responses import (
 )
 from fastapi.staticfiles import StaticFiles
 from PIL import Image
-import selfupdate
 from pydantic import BaseModel
 
 from . import interaction, setup
@@ -59,6 +59,7 @@ from .capabilities.imaging import (
 )
 from .capabilities.tools import _reset_browser
 from .config import (
+    AUTO_UPDATE_ENV,
     DEFAULT_CONTINUOUS_CONVERSATION,
     DEFAULT_IMAGE_GENERATION_ENABLED,
     DEFAULT_IMAGE_MODEL,
@@ -71,10 +72,9 @@ from .config import (
     get_data_home,
     get_env,
     get_logger,
+    load_auto_update_enabled,
     load_checkpoints_enabled,
     load_config,
-    AUTO_UPDATE_ENV,
-    load_auto_update_enabled,
     read_asset_text,
 )
 from .conversation.session import (
@@ -83,8 +83,6 @@ from .conversation.session import (
     resolve_context_budget,
     shared_file_metadata,
 )
-from .pod_init import shared_copy_notice
-from .pod_io import pod_copy_from
 from .permissions import (
     ACTION_TOOL_DESCRIPTIONS,
     ACTION_TOOL_LABELS,
@@ -92,19 +90,22 @@ from .permissions import (
     load_tool_permissions,
     normalize_tool_permissions,
 )
+from .pod_init import shared_copy_notice
+from .pod_io import pod_copy_from
 from .protocol.channel import harness_notice, unwrap_channel, wrap_channel
+from .runtime import (
+    configure_runtime,
+    is_unleashed,
+    resolve_workspace_path,
+    session_storage_path,
+    workspace_root,
+)
 from .state import (
     create_container,
     destroy_container,
     engine_error_text,
     register_container,
     unregister_container,
-)
-from .runtime import configure_runtime, is_unleashed
-from .runtime import (
-    resolve_workspace_path,
-    session_storage_path,
-    workspace_root,
 )
 
 CONTAINER_START_TIMEOUT_S = 120
@@ -2087,10 +2088,8 @@ def _delayed_restart():
     dead if the upgrade failed.
     """
     time.sleep(0.6)
-    try:
+    with suppress(Exception):
         shutdown_all_sessions()
-    except Exception:
-        pass
     os.environ[AUTO_UPDATE_ENV] = "1"
     argv = _restart_argv()
     get_logger().info("Restarting server with: %s", argv)
@@ -2315,9 +2314,8 @@ async def websocket_endpoint(websocket: WebSocket, client_id: str):
                 resolved, was_permission = record.answer_pending_question(
                     choice, include_kind=True
                 )
-                if resolved:
-                    if not was_permission:
-                        record.push({"type": "user_message", "content": choice})
+                if resolved and not was_permission:
+                    record.push({"type": "user_message", "content": choice})
             elif message_type == "stop":
                 record.session.cancel()
                 record.release_pending_question()

@@ -16,7 +16,6 @@ from _runner import run_suite
 
 from syna.capabilities.browser import describe_pw_error
 
-
 CLICK_TIMEOUT = (
     "ElementHandle.click: Timeout 7000ms exceeded.\n"
     "Call log:\n"

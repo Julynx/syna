@@ -13,7 +13,7 @@ tree) keep working unchanged.
 
 import os
 import shutil
-from functools import lru_cache
+from functools import cache, lru_cache
 from importlib import resources
 from pathlib import Path
 
@@ -55,7 +55,7 @@ def get_data_home() -> Path:
     return home
 
 
-@lru_cache(maxsize=None)
+@cache
 def asset_path(name: str) -> Path:
     """Return the filesystem path of one bundled asset file or folder.
 

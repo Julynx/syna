@@ -23,6 +23,7 @@ Two mechanisms keep the conversation within the model's context budget:
 import math
 import re
 
+from ..runtime import is_unleashed
 from .channel import (
     harness_notice,
     is_channel_message,
@@ -30,7 +31,6 @@ from .channel import (
     wrap_channel,
 )
 from .user_messages import ARCHIVE_MARKER_PATTERN
-from ..runtime import is_unleashed
 
 RESULT_BLOCK_PATTERN = re.compile(r"(<result\s[^>]*>)(.*?)(</result>)", re.DOTALL)
 SAVED_TO_PATTERN = re.compile(r'saved_to="([^"]+)"')
@@ -172,8 +172,7 @@ def elide_tool_outputs(
 
     Returns the number of results elided.
     """
-    if keep_recent < 0:
-        keep_recent = 0
+    keep_recent = max(keep_recent, 0)
     # A window covering the whole list must protect everything: the raw
     # difference goes negative and the negative slice stop would wrap the
     # range around, eliding protected messages.
@@ -225,8 +224,7 @@ def elide_archived_user_messages(
     idempotent.
     Returns the number of messages elided.
     """
-    if keep_recent < 0:
-        keep_recent = 0
+    keep_recent = max(keep_recent, 0)
     last_editable = max(1, len(messages) - keep_recent)
     suffix_tokens = _suffix_tokens(messages)
     elided_count = 0
@@ -281,8 +279,7 @@ def elide_images(
     content make later passes skip the message, keeping this idempotent.
     Returns the number of images elided.
     """
-    if keep_recent < 0:
-        keep_recent = 0
+    keep_recent = max(keep_recent, 0)
     last_editable = max(1, len(messages) - keep_recent)
     elided_count = 0
     for message in messages[1:last_editable]:

@@ -10,12 +10,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "tests"))
 
 from _runner import run_suite
 
-from syna.conversation import session as session_module
 from syna.capabilities import verification
+from syna.capabilities.tools import TOOL_REGISTRY
 from syna.config import DEFAULT_MODEL, read_asset_text
+from syna.conversation import session as session_module
 from syna.protocol.parse import parse_and_execute_tools
 from syna.protocol.tool_schemas import get_tool_definitions
-from syna.capabilities.tools import TOOL_REGISTRY
 
 VERIFIER_PROMPT_TEXT = read_asset_text("verifier_prompt.md")
 

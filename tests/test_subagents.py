@@ -146,7 +146,7 @@ def test_goal_is_required():
 
 def test_spawn_runs_the_turn_and_finalizes(monkeypatch):
     registry = fresh_registry()
-    record, created, container = spawn_with_fake_session(monkeypatch, registry)
+    record, created, _container = spawn_with_fake_session(monkeypatch, registry)
     session = created[0]
     assert session.turn_text.startswith("You are a background subagent")
     assert "do the thing" in session.turn_text
@@ -296,7 +296,7 @@ def test_kill_marks_record_and_cancels_session(monkeypatch):
 
 def test_kill_by_user_keeps_the_notice(monkeypatch):
     registry = fresh_registry()
-    record, created, container = spawn_with_fake_session(monkeypatch, registry)
+    record, _created, container = spawn_with_fake_session(monkeypatch, registry)
     record.state = "running"
     record.outcome_collected = False
     kill_subagent(record.id, registry=registry, container=container, by="user")

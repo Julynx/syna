@@ -15,6 +15,7 @@ a real pod, and a real model. Covers, in order:
 6. Closed stdin lets everything finish and exits with a farewell.
 """
 
+import contextlib
 import sys
 import time
 from pathlib import Path
@@ -235,10 +236,8 @@ def main():
         chat.run()
     finally:
         conversation.close()
-        try:
+        with contextlib.suppress(Exception):
             session.close()
-        except Exception:
-            pass
 
     replies = [e["content"] for e in events if e.get("type") == "model_message"]
 
@@ -350,11 +349,7 @@ if __name__ == "__main__":
     try:
         main()
     finally:
-        try:
+        with contextlib.suppress(Exception):
             reset_shared_container()
-        except Exception:
-            pass
-        try:
+        with contextlib.suppress(Exception):
             close_docker_client()
-        except Exception:
-            pass

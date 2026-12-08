@@ -14,23 +14,24 @@ waiting, stopping, and exiting decisions see one honest notion of
 wedged session.
 """
 
+import contextlib
 import os
 import threading
 import time
 import uuid
 from collections import deque
-from typing import Callable
+from collections.abc import Callable
 
-from ..config import get_logger
 from ..capabilities import processes, rewind, subagents
+from ..config import get_logger
 from ..interaction import (
     InteractionCancelled,
     PendingQuestion,
     register_responder,
     unregister_responder,
 )
-from ..state import get_container, peek_shared_container, reset_shared_container
 from ..runtime import is_unleashed
+from ..state import get_container, peek_shared_container, reset_shared_container
 from .commands import get_command_help, parse_and_execute_command
 from .session import AgentSession
 
@@ -518,10 +519,8 @@ class TerminalChat:
         something in the session is wedged past cooperative
         cancellation.
         """
-        try:
+        with contextlib.suppress(Exception):
             self._shutdown()
-        except Exception:
-            pass
         os._exit(1)
 
     def _handle_eof(self) -> None:
@@ -791,10 +790,8 @@ class TerminalChat:
     def _close_conversation(self, terminal: TerminalSession) -> None:
         """Stop one conversation's worker and release its resources."""
         terminal.close()
-        try:
+        with contextlib.suppress(Exception):
             terminal.session.close()
-        except Exception:
-            pass
 
     def _shutdown(self) -> None:
         """Tear the current conversation down after the loop ends."""

@@ -9,11 +9,17 @@ permissions:
   pages: write
   id-token: write
 
+# One Pages deployment at a time; overlapping pushes race the artifact API.
+concurrency:
+  group: "pages"
+  cancel-in-progress: false
+
 jobs:
-  deploy:
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+  build:
+    # The workflow deploys ./website; skip cleanly when the repository has
+    # no website folder (a missing path makes the artifact upload produce
+    # nothing and the deploy step fail on every push).
+    if: hashFiles('website/**') != ''
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -24,6 +30,17 @@ jobs:
         uses: actions/upload-pages-artifact@v3
         with:
           path: './website'
+  deploy:
+    # A separate job: the artifact service is eventually consistent, and a
+    # same-job deploy that queries the artifact within milliseconds of its
+    # upload finds 0 artifacts (seen in production). The job boundary gives
+    # the service time to land the artifact.
+    needs: build
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4

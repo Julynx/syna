@@ -52,6 +52,13 @@ Homepage = "https://julynx.github.io/syna/"
 Repository = "https://github.com/Julynx/syna"
 Issues = "https://github.com/Julynx/syna/issues"
 
+[dependency-groups]
+dev = [
+    # Pinned to the version the CI workflow runs, so local checks can
+    # never disagree with the remote gate.
+    "ruff==0.17.4",
+]
+
 [build-system]
 requires = ["uv_build>=0.12.3,<0.14"]
 build-backend = "uv_build"
@@ -64,6 +71,15 @@ line-length = 88
 # ruff's JSON formatting (4-space indent, trailing commas) is invalid
 # strict JSON; assets/config.json must stay loadable by the stdlib.
 extend-exclude = ["*.json"]
+
+[tool.ruff.lint]
+# BLE001: broad exception catches are deliberate in the harness — the
+# documented pattern is to log and fail open (best-effort cleanup, event
+# listeners that must not kill a turn, launch-time checks). House style
+# already demands the reason be visible in docstrings or logs.
+# ISC004: adjacent string literals inside collections are the
+# established style for long strings here.
+ignore = ["BLE001", "ISC004"]
 
 [tool.ruff.lint.per-file-ignores]
 # These suites put a sys.path bootstrap before their imports on purpose:

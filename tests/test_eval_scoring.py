@@ -180,6 +180,7 @@ def test_unlock_gate_refuses_without_the_key():
             capture_output=True,
             text=True,
             timeout=60,
+            check=False,
         )
         assert result.returncode == 2, (arguments, result.stdout[-300:])
         assert "COST NOTICE" in result.stdout

@@ -11,8 +11,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from _runner import run_suite
 
 from syna import interaction
-from syna.protocol import parse
 from syna.capabilities import tools
+from syna.protocol import parse
 from syna.protocol.tool_schemas import get_tool_definitions
 
 QUESTION = "Which database should the project use?"

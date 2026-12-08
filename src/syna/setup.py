@@ -331,7 +331,7 @@ def write_env_file(values: dict[str, str]) -> Path:
             env_path.chmod(0o600)
         except OSError:
             pass
-    from .config import get_env  # noqa: PLC0415
+    from .config import get_env
 
     get_env.cache_clear()
     reset_setup_check_cache()
@@ -358,8 +358,7 @@ def endpoint_needs_key(base_url: str) -> bool:
     return not (
         host in LOCAL_ENDPOINT_HOSTS
         or host == "local"
-        or host.endswith(".localhost")
-        or host.endswith(".local")
+        or host.endswith((".localhost", ".local"))
     )
 
 
@@ -520,7 +519,7 @@ def sanity_check() -> dict:
         results["endpoint"]["detail"] = "Skipped: no container engine."
         return results
     try:
-        from .state import ensure_engine_ready, engine_error_text  # noqa: PLC0415
+        from .state import engine_error_text, ensure_engine_ready
 
         ensure_engine_ready()
     except Exception as exc:
@@ -530,8 +529,8 @@ def sanity_check() -> dict:
         }
         results["endpoint"]["detail"] = "Skipped: the engine is not reachable."
         return results
-    from .config import get_env, opencode_session_headers  # noqa: PLC0415
-    from .conversation.session import create_model_client, load_base_url  # noqa: PLC0415
+    from .config import get_env, opencode_session_headers
+    from .conversation.session import create_model_client, load_base_url
 
     get_env.cache_clear()
     model = (get_env().get("MODEL") or "").strip() or DEFAULT_MODEL
@@ -560,8 +559,8 @@ def sanity_check() -> dict:
 
 def _sanity_check_endpoint() -> dict:
     """Check only the model endpoint when container isolation is disabled."""
-    from .config import get_env, opencode_session_headers  # noqa: PLC0415
-    from .conversation.session import create_model_client, load_base_url  # noqa: PLC0415
+    from .config import get_env, opencode_session_headers
+    from .conversation.session import create_model_client, load_base_url
 
     get_env.cache_clear()
     try:

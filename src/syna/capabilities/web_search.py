@@ -32,7 +32,6 @@ import time
 from base64 import urlsafe_b64decode
 from urllib.parse import parse_qs, quote_plus, urlparse
 
-from .browser import Browser, SharedBrowser
 from ..config import (
     get_logger,
     load_browser_launch_timeout_s,
@@ -40,6 +39,7 @@ from ..config import (
     load_web_search_timeout_s,
 )
 from ..state import ToolCancelled, get_cancel_event
+from .browser import Browser, SharedBrowser
 
 _URL_PATTERN = re.compile(r"^https?://\S+$", re.IGNORECASE)
 

@@ -37,6 +37,7 @@ from __future__ import annotations
 
 import asyncio
 import atexit
+import contextlib
 import random
 import re
 import sys
@@ -48,7 +49,6 @@ from urllib.parse import urlparse
 from camoufox.async_api import AsyncCamoufox
 from playwright.async_api import Error as PWError
 
-from . import net_guard
 from ..config import (
     get_logger,
     load_browser_command_timeout_s,
@@ -57,8 +57,9 @@ from ..config import (
     load_browser_launch_timeout_s,
     load_max_cancel_wait_s,
 )
-from ..state import ToolCancelled, get_cancel_event
 from ..runtime import is_unleashed
+from ..state import ToolCancelled, get_cancel_event
+from . import net_guard
 
 ALLOWED_SCHEMES = {"http", "https"}
 
@@ -836,7 +837,7 @@ class Browser:
                 task.cancel()
                 try:
                     return await asyncio.wait_for(asyncio.shield(task), timeout=ack_s)
-                except asyncio.TimeoutError:
+                except TimeoutError:
                     # Retrieve the abandoned task's eventual exception so
                     # asyncio never logs "Task exception was never
                     # retrieved" when the discarded session is torn down
@@ -1099,7 +1100,7 @@ class BrowserSession:
         self._frame_refs: dict[int, tuple[Any, int]] = {}
         self._frame_next = FRAME_REF_BASE
 
-    async def start(self) -> "BrowserSession":
+    async def start(self) -> BrowserSession:
         self._cm = AsyncCamoufox(**self._kw)
         obj = await self._cm.__aenter__()
         if self._persistent:
@@ -1119,14 +1120,12 @@ class BrowserSession:
     @staticmethod
     async def _fulfill_empty_script(route) -> None:
         """Answer a blocked ad/identity script with harmless empty JavaScript."""
-        try:
+        with contextlib.suppress(Exception):
             await route.fulfill(
                 status=200,
                 content_type="application/javascript",
                 body="/* neutralized by syna: script host blocked */",
             )
-        except Exception:
-            pass
 
     async def _guard_route(self, route) -> None:
         """Single choke point for every request the browser makes.
@@ -1156,10 +1155,8 @@ class BrowserSession:
             get_logger().exception(
                 "Guard route handling failed for %.200s; failing closed", url
             )
-            try:
+            with contextlib.suppress(Exception):
                 await route.abort("blocked")
-            except Exception:
-                pass
 
     @staticmethod
     def _is_neutralized_url(url: str) -> bool:
@@ -1213,10 +1210,8 @@ class BrowserSession:
             self._spawn(self._close_websocket(ws))
 
     async def _close_websocket(self, ws) -> None:
-        try:
+        with contextlib.suppress(Exception):
             await ws.close()
-        except Exception:
-            pass
 
     async def _on_download(self, download) -> None:
         """Belt-and-braces guard: kill any download attempt in flight.
@@ -1224,10 +1219,8 @@ class BrowserSession:
         accept_downloads=False already blocks the save; cancelling here also
         stops the browser from holding partial data in memory.
         """
-        try:
+        with contextlib.suppress(Exception):
             await download.cancel()
-        except Exception:
-            pass
 
     def _watch_page(self, p) -> None:
         p.on("download", self._on_download)
@@ -1300,10 +1293,8 @@ class BrowserSession:
         self._last = None
 
     async def _close_quietly(self, p) -> None:
-        try:
+        with contextlib.suppress(Exception):
             await p.close()
-        except Exception:
-            pass
 
     def _live_page(self):
         if self.page.is_closed():
@@ -1375,12 +1366,11 @@ class BrowserSession:
                 continue
             if any(skip in frame.url for skip in FRAME_SCAN_SKIP):
                 continue
-            try:
+            entries = None
+            with contextlib.suppress(Exception):
                 entries = await asyncio.wait_for(
                     frame.evaluate(FRAME_ELEMENTS_JS), timeout=4
                 )
-            except Exception:
-                continue
             if not entries:
                 continue
             host = urlparse(frame.url).netloc or "frame"

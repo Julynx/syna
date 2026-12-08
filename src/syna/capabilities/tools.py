@@ -60,14 +60,6 @@ from typing import Any
 
 from bollard import DockerException
 
-from .browser import (
-    Browser,
-    BrowserCommandTimeout,
-    PWError,
-    SharedBrowser,
-    ToolError,
-    describe_pw_error,
-)
 from ..config import (
     get_logger,
     load_browser_launch_timeout_s,
@@ -75,15 +67,6 @@ from ..config import (
     load_output_limit_chars,
     load_tool_call_timeout_s,
     load_wait_for_timeout,
-)
-from .editor import edit_file as e_edit_file
-from .editor import is_create_only
-from .editor import read_file as e_read_file
-from .image_generation import (
-    ImageGenerationError,
-    generate_image,
-    image_generation_enabled,
-    load_image_settings,
 )
 from ..interaction import InteractionCancelled, InteractionError
 from ..interaction import ask as ask_interactive
@@ -94,6 +77,31 @@ from ..runtime import (
     resolve_workspace_path,
     run_host_command,
     session_storage_path,
+)
+from ..state import (
+    ToolCancelled,
+    get_call_output_path,
+    get_cancel_event,
+    get_container,
+    get_runtime_key,
+    set_last_exit_code,
+)
+from .browser import (
+    Browser,
+    BrowserCommandTimeout,
+    PWError,
+    SharedBrowser,
+    ToolError,
+    describe_pw_error,
+)
+from .editor import edit_file as e_edit_file
+from .editor import is_create_only
+from .editor import read_file as e_read_file
+from .image_generation import (
+    ImageGenerationError,
+    generate_image,
+    image_generation_enabled,
+    load_image_settings,
 )
 from .processes import (
     NONINTERACTIVE_ENV_EXPORTS,
@@ -116,14 +124,6 @@ from .speech import (
     synthesize_speech,
     transcribe_audio,
     voice_enabled,
-)
-from ..state import (
-    ToolCancelled,
-    get_call_output_path,
-    get_cancel_event,
-    get_container,
-    get_runtime_key,
-    set_last_exit_code,
 )
 from .subagents import (
     check_subagent,
@@ -280,7 +280,7 @@ def _execute_host_command(command: str, arguments: list[str] | None) -> str:
     if output_path:
         host_path = Path(output_path)
         host_path.parent.mkdir(parents=True, exist_ok=True)
-        host_path.write_bytes((result.stdout or b""))
+        host_path.write_bytes(result.stdout or b"")
         host_path.chmod(0o444)
     set_last_exit_code(result.returncode)
     if result.returncode in COMMAND_TIMEOUT_EXIT_CODES:

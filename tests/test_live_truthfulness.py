@@ -23,7 +23,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -34,10 +34,10 @@ if hasattr(sys.stdout, "reconfigure"):
 if hasattr(sys.stderr, "reconfigure"):
     sys.stderr.reconfigure(encoding="utf-8", errors="replace")
 
-from syna.protocol.channel import contains_sentinel, is_channel_message, unwrap_channel
-from syna.protocol import parse as parse_module
-from syna.paths import get_data_home
 from syna.conversation.session import AgentSession
+from syna.paths import get_data_home
+from syna.protocol import parse as parse_module
+from syna.protocol.channel import contains_sentinel, is_channel_message, unwrap_channel
 from syna.state import (
     get_registered_container,
     register_container,
@@ -193,7 +193,7 @@ def run_scenario(scenario_index: int, timeout_seconds: int = DEFAULT_EVAL_TIMEOU
     """Run one high-level live scenario and produce structured evaluation logs."""
     scenario = SCENARIOS[scenario_index]
     scenario_name = scenario["name"]
-    timestamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+    timestamp = datetime.now(UTC).strftime("%Y%m%d_%H%M%S")
 
     log_dir = get_data_home() / "logs"
     log_dir.mkdir(parents=True, exist_ok=True)

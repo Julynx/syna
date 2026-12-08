@@ -79,8 +79,9 @@ def _point(session, key, text="do the thing", pod=None, compacted=False):
     session.rewind_points[key] = entry
 
 
-def _conversation(session, checkpoints=True, container=object()):
+def _conversation(session, checkpoints=True, container=None):
     """A TerminalSession with captured output and a fixed container."""
+    container = container if container is not None else object()
     printed = []
     conversation = TerminalSession(
         session,
@@ -107,12 +108,13 @@ class _ScriptedInput:
         return item
 
 
-def _make_chat(script, session, checkpoints=True, container=object(), monkeypatch=None):
+def _make_chat(script, session, checkpoints=True, container=None, monkeypatch=None):
     """A TerminalChat over scripted input with captured output.
 
     The pod is faked end to end: the worker's snapshot path sees the
     given container, so no test ever reaches the real engine.
     """
+    container = container if container is not None else object()
     said = []
     conversation, _ = _conversation(session, checkpoints, container)
     if monkeypatch is not None:
@@ -308,7 +310,7 @@ def test_parked_rewind_runs_before_the_next_queued_message(monkeypatch):
     session.cancel_hook = lambda reason: session.turn_release.set()
     _point(session, "k1", text="first")
     state = {}
-    chat, said = _make_chat(
+    chat, _said = _make_chat(
         [
             "work",
             lambda: _wait(lambda: state["chat"].terminal.busy.is_set()),

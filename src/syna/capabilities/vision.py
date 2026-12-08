@@ -29,8 +29,8 @@ from ..config import (
     get_logger,
 )
 from ..pod_io import pod_copy_from
-from ..runtime import is_unleashed, resolve_workspace_path
 from ..protocol.images import image_token_cost
+from ..runtime import is_unleashed, resolve_workspace_path
 from ..state import get_container
 from .imaging import fit_image_to_box
 
@@ -87,7 +87,7 @@ def inspect_image(file_path: str):
     if not model:
         return {"error": "MODEL is not set in the .env file; cannot inspect images."}
 
-    from ..conversation.session import model_accepts_images  # noqa: PLC0415
+    from ..conversation.session import model_accepts_images
 
     if model_accepts_images(model) is False:
         return {

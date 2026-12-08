@@ -217,7 +217,7 @@ def test_write_env_file_merges_and_clears_cache(monkeypatch):
 
 
 def test_provider_presets_are_complete():
-    for _name, preset in setup_module.PROVIDERS.items():
+    for preset in setup_module.PROVIDERS.values():
         assert preset["name"] and preset["base_url"].startswith("http")
         assert preset["model"]
         if preset["needs_key"]:

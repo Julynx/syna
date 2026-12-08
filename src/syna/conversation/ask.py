@@ -157,8 +157,8 @@ def _create_conversation() -> TerminalSession:
 
 def check_setup() -> None:
     """Verify that Syna is configured before starting the CLI session."""
-    from .. import setup  # noqa: PLC0415
-    from ..config import get_data_home  # noqa: PLC0415
+    from .. import setup
+    from ..config import get_data_home
 
     if setup.setup_incomplete():
         status = setup.config_status()

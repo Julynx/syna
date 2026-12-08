@@ -7,7 +7,6 @@ import threading
 import time
 from datetime import date
 from functools import lru_cache
-from typing import Optional
 
 import httpx
 from openrouter import OpenRouter
@@ -28,13 +27,13 @@ from ..config import (
     get_env,
     get_logger,
     get_session_dump_path,
-    is_openrouter_base_url,
     is_opencode_go_base_url,
+    is_openrouter_base_url,
     load_command_timeout_s,
     load_config,
+    load_elide_images,
     load_elide_keep_chars,
     load_elide_keep_recent_tokens,
-    load_elide_images,
     load_elide_min_savings_tokens,
     load_elide_user_message_head_chars,
     load_max_tool_calls_per_reply,
@@ -46,8 +45,8 @@ from ..config import (
     scale_seconds,
     set_timeout_scale,
 )
-from ..pod_init import POD_SHARED_DIR, shared_dir_entries
 from ..paths import get_data_home
+from ..pod_init import POD_SHARED_DIR, shared_dir_entries
 from ..protocol.channel import (
     contains_sentinel,
     content_text,
@@ -77,6 +76,7 @@ from ..protocol.user_messages import (
     USER_MESSAGE_MARKER_TEMPLATE,
     archive_user_message,
 )
+from ..runtime import host_shell_is_legacy_powershell, is_unleashed, workspace_root
 from ..state import (
     ToolCancelled,
     get_container,
@@ -84,7 +84,6 @@ from ..state import (
     set_background_allegro,
     set_runtime_key,
 )
-from ..runtime import host_shell_is_legacy_powershell, is_unleashed, workspace_root
 
 OUTPUT_PREVIEW_CHARS = 512
 DETAIL_CAP_CHARS = 6000
@@ -390,7 +389,7 @@ def _syna_user_agent() -> str:
     client constructor.
     """
     try:
-        from importlib.metadata import version  # noqa: PLC0415
+        from importlib.metadata import version
 
         return f"syna/{version('syna-agent')}"
     except Exception:
@@ -798,12 +797,12 @@ def _relax_chat_fingerprint():
     succeeded on the wire. Syna never reads the fingerprint, so the
     field becomes optional; a present value still parses unchanged.
     """
-    from pydantic_core import PydanticUndefined  # noqa: PLC0415
+    from pydantic_core import PydanticUndefined
 
     field = ChatResult.model_fields.get("system_fingerprint")
     if field is None or field.default is not PydanticUndefined:
         return
-    field.annotation = Optional[str]
+    field.annotation = str | None
     field.default = None
     ChatResult.model_rebuild(force=True)
 

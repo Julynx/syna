@@ -8,8 +8,8 @@ import sys
 import tempfile
 import time
 from contextlib import contextmanager
-from types import SimpleNamespace
 from pathlib import Path
+from types import SimpleNamespace
 
 from PIL import Image
 
@@ -17,8 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
 from _runner import run_suite
 
-from syna.capabilities import processes, tools
-from syna.capabilities import rewind
+from syna.capabilities import processes, rewind, tools
 from syna.capabilities.subagents import SubagentRecord, subagent_completion_notice
 from syna.conversation.session import build_budget_out_notice, build_prompt
 from syna.protocol.compaction import load_compaction_prompt

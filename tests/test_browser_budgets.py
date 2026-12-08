@@ -18,8 +18,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
 from _runner import MonkeyPatch, run_suite
 
-from syna.capabilities import tools
 from syna.capabilities import browser as browser_module
+from syna.capabilities import tools
 from syna.capabilities.browser import (
     Browser,
     BrowserCommandTimeout,

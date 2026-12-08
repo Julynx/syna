@@ -131,7 +131,7 @@ def load_speech_settings() -> SpeechSettings:
     report themselves as not configured.
     """
     env = get_env()
-    from ..conversation.session import is_openrouter  # noqa: PLC0415
+    from ..conversation.session import is_openrouter
 
     openrouter_only = is_openrouter()
     stt_model = (env.get("STT_MODEL") or "").strip() or DEFAULT_STT_MODEL

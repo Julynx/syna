@@ -14,7 +14,6 @@ from types import SimpleNamespace
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
 import httpx
-
 from _runner import run_suite
 
 from syna import ask_utils

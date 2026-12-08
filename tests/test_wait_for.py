@@ -28,12 +28,13 @@ def fresh_registry():
     return PodRegistry()
 
 
-def make_tools_isolated(monkeypatch, registry, container=FakeContainer()):
+def make_tools_isolated(monkeypatch, registry, container=None):
     """Point the wait_for tool at a fresh registry and fake container.
 
     tools.py imported the registry accessor into its own namespace, so
     the patch lands there, not on the processes module.
     """
+    container = container if container is not None else FakeContainer()
     monkeypatch.setattr(tools, "get_container", lambda: container)
     monkeypatch.setattr(tools, "registry_for", lambda c: registry)
     return container

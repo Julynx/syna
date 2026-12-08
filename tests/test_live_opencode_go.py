@@ -43,7 +43,7 @@ from syna.conversation.session import (
 
 def main() -> None:
     """Probe Go end to end with a handful of tiny requests."""
-    lengths, image_support = _load_go_model_facts(key)
+    lengths, _image_support = _load_go_model_facts(key)
     if not lengths:
         raise SystemExit("LIVE TEST FAILED: the Go models list came back empty")
     print(f"MODELS: {len(lengths)} models, context windows fetched")

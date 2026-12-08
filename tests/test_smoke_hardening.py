@@ -274,24 +274,26 @@ def test_unleashed_upload_refuses_dest_outside_the_workspace(monkeypatch):
     stub = StubRecord()
     monkeypatch.setattr(server, "AUTH_TOKEN", None)
     monkeypatch.setattr(server, "get_or_create_session", lambda client_id: stub)
-    with tempfile.TemporaryDirectory(prefix="syna-upload-smoke-") as root:
-        with unleashed_mode(root):
-            client = TestClient(server.app)
-            refused = client.post(
-                "/api/upload/smoke",
-                files={"file": ("note.txt", b"hello")},
-                params={"dest": "../escape"},
-            )
-            assert refused.status_code == 400
-            assert not (Path(root).parent / "escape" / "note.txt").exists()
+    with (
+        tempfile.TemporaryDirectory(prefix="syna-upload-smoke-") as root,
+        unleashed_mode(root),
+    ):
+        client = TestClient(server.app)
+        refused = client.post(
+            "/api/upload/smoke",
+            files={"file": ("note.txt", b"hello")},
+            params={"dest": "../escape"},
+        )
+        assert refused.status_code == 400
+        assert not (Path(root).parent / "escape" / "note.txt").exists()
 
-            allowed = client.post(
-                "/api/upload/smoke",
-                files={"file": ("note.txt", b"hello")},
-                params={"dest": "sub"},
-            )
-            assert allowed.status_code == 200
-            assert (Path(root) / "sub" / "note.txt").read_bytes() == b"hello"
+        allowed = client.post(
+            "/api/upload/smoke",
+            files={"file": ("note.txt", b"hello")},
+            params={"dest": "sub"},
+        )
+        assert allowed.status_code == 200
+        assert (Path(root) / "sub" / "note.txt").read_bytes() == b"hello"
     print("PASS unleashed uploads stay inside the workspace")
 
 
@@ -477,7 +479,7 @@ class StubSession:
 
 def test_registry_exit_runs_teardown_before_exiting():
     """`/exit` through the command registry must not skip the shutdown."""
-    from syna.conversation.terminal import TerminalSession, TerminalChat
+    from syna.conversation.terminal import TerminalChat, TerminalSession
 
     said = []
     session = StubSession()

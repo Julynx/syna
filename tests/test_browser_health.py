@@ -14,7 +14,7 @@ Run with:
 import asyncio
 import sys
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
@@ -59,7 +59,7 @@ async def phase_read_workflow() -> list[str]:
         started = time.monotonic()
         cycle = 0
         while time.monotonic() - started < SOAK_SECONDS:
-            time.sleep(SOAK_INTERVAL_S)
+            await asyncio.sleep(SOAK_INTERVAL_S)
             cycle += 1
             page = session.page
             if page.is_closed():
@@ -93,7 +93,7 @@ async def phase_stealth() -> None:
 
 
 async def main() -> None:
-    stamp = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+    stamp = datetime.now(UTC).strftime("%Y-%m-%d %H:%M:%S")
     print(f"Browser health check: {stamp}\n")
 
     problems = await phase_read_workflow()

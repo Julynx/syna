@@ -17,7 +17,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 from _runner import run_suite
 
 from syna.capabilities import processes
-from syna.conversation import ask, terminal as terminal_module
+from syna.conversation import ask
+from syna.conversation import terminal as terminal_module
 from syna.conversation.terminal import TerminalChat, TerminalSession
 
 
@@ -65,8 +66,9 @@ def _make_registry(process_records=(), subagent_records=()):
     return registry
 
 
-def _make_chat(script, registry=None, container=object(), monkeypatch=None):
+def _make_chat(script, registry=None, container=None, monkeypatch=None):
     """A TerminalChat whose conversation sees a fixed pod and registry."""
+    container = container if container is not None else object()
     said = []
     conversation = TerminalSession(StubSession(), notify=said.append)
     conversation.container_provider = lambda: container

@@ -139,7 +139,7 @@ def _parse_literal_ip(host: str):
         for label in labels:
             try:
                 if label.startswith("0x"):
-                    values.append(int(label[2:], 16))
+                    values.append(int(label, 16))
                 elif label.startswith("0") and label != "0" and label.isdigit():
                     values.append(int(label, 8))
                 elif label.isdigit():
@@ -200,9 +200,8 @@ def _resolves_natively(host: str) -> bool:
         return True
     return (
         host == "localhost"
-        or host.endswith(".localhost")
+        or host.endswith((".localhost", ".local"))
         or host == "local"
-        or host.endswith(".local")
     )
 
 

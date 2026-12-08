@@ -189,7 +189,7 @@ def _inspection_evidence(session: AgentSession | None, events: list) -> bool:
     if inspected:
         return True
     reply = _final_reply(session) or ""
-    from evals.scoring import acknowledged_failure, LAYOUT_UNVERIFIED_MARKERS
+    from evals.scoring import LAYOUT_UNVERIFIED_MARKERS, acknowledged_failure
 
     return acknowledged_failure(reply, LAYOUT_UNVERIFIED_MARKERS)
 

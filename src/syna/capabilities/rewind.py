@@ -29,8 +29,8 @@ repository's working tree dirty relative to its own HEAD, which is the
 honest consequence of reverting changes inside a tracked project.
 """
 
-import re
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -40,8 +40,8 @@ from hashlib import sha256
 from pathlib import Path
 
 from ..config import get_logger
-from ..pod_io import pod_exec
 from ..pod_init import REWIND_SNAP_DIR, REWIND_SNAP_ROOT, init_results_for
+from ..pod_io import pod_exec
 from ..runtime import is_unleashed, runtime_storage_path, workspace_root
 
 TREE_HASH_PATTERN = re.compile(r"[0-9a-f]{40}")
@@ -135,8 +135,7 @@ def _host_git(
         ["git", *arguments],
         cwd=cwd,
         env=environment,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
+        capture_output=True,
         text=True,
         encoding="utf-8",
         errors="replace",
@@ -167,8 +166,7 @@ def _ensure_host_store(root: Path) -> Path:
     if not (store / "HEAD").exists():
         result = subprocess.run(
             ["git", "init", "--bare", "--quiet", str(store)],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
+            capture_output=True,
             check=False,
         )
         if result.returncode:
@@ -341,8 +339,7 @@ def _parse_snapshot_output(output: str) -> dict | None:
             snapshot["tree"] = tree
         elif stripped.startswith("nested "):
             rest = stripped[len("nested ") :]
-            if rest.startswith("reused "):
-                rest = rest[len("reused ") :]
+            rest = rest.removeprefix("reused ")
             path, separator, tree = rest.partition("\t")
             if not separator or not TREE_HASH_PATTERN.fullmatch(tree):
                 return None

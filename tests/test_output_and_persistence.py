@@ -6,6 +6,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
+from syna.capabilities.tools import TOOL_REGISTRY
+from syna.interaction import register_responder, unregister_responder
 from syna.protocol.output import (
     NO_OUTPUT_TEXT,
     bounded_output,
@@ -13,10 +15,8 @@ from syna.protocol.output import (
     head_and_tail,
     strip_ansi_escapes,
 )
-from syna.interaction import register_responder, unregister_responder
 from syna.protocol.parse import parse_and_execute_tools
 from syna.state import register_container, unregister_container
-from syna.capabilities.tools import TOOL_REGISTRY
 
 
 class FakePod:

@@ -262,8 +262,8 @@ def spawn_subagent(
 
 def _default_session_factory(record: SubagentRecord, registry: PodRegistry):
     """Build the real agent session for a subagent record."""
-    from ..conversation.session import AgentSession, resolve_context_budget
     from ..config import DEFAULT_MODEL, get_env
+    from ..conversation.session import AgentSession, resolve_context_budget
 
     model = get_env().get("MODEL") or DEFAULT_MODEL
     return AgentSession(

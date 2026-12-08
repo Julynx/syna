@@ -12,8 +12,8 @@ from _runner import run_suite
 from syna.capabilities import processes
 from syna.capabilities.processes import (
     CAP_EXIT_CODE,
-    ProcessRecord,
     PodRegistry,
+    ProcessRecord,
     format_process_report,
     kill_process,
     process_completion_notice,
@@ -72,7 +72,7 @@ def test_id_validation_accepts_and_rejects():
 
 def test_ids_are_unique_across_kinds_and_never_released():
     registry = fresh_registry()
-    first, error = reserve_id(registry, "process", "worker")
+    _first, error = reserve_id(registry, "process", "worker")
     assert error is None
     _, error = reserve_id(registry, "subagent", "worker")
     assert error and "already taken" in error
@@ -215,12 +215,12 @@ def test_check_process_state_parses_the_end_stamp():
     view = container.outputs["STATE "]
     lines = view.splitlines()
     assert lines[1] == "FINISHED_AT 1794185405"
-    state, stdout, stderr, ended = processes.check_process_state(container, "/d")
+    state, _stdout, _stderr, ended = processes.check_process_state(container, "/d")
     assert state == "exited:0" and ended == 1794185405.0
     missing_stamp = FakeContainer(
         {"STATE ": "STATE exited:0\nFINISHED_AT \nSTDOUT\n\nSTDERR\n\n"}
     )
-    state, stdout, stderr, ended = processes.check_process_state(missing_stamp, "/d")
+    state, _stdout, _stderr, ended = processes.check_process_state(missing_stamp, "/d")
     assert ended is None
 
 
@@ -274,7 +274,7 @@ def test_stamp_parsing_rejects_non_finite_values():
     container = FakeContainer(
         {"STATE ": "STATE exited:0\nFINISHED_AT nan\nSTDOUT\n\nSTDERR\n\n"}
     )
-    state, stdout, stderr, ended = processes.check_process_state(container, "/d")
+    _state, _stdout, _stderr, ended = processes.check_process_state(container, "/d")
     assert ended is None
 
 

@@ -65,7 +65,9 @@ def normalize_tool_permissions(value: object) -> dict[str, str]:
     raise.
     """
     if not isinstance(value, Mapping):
-        raise ValueError("tool_permissions must be an object.")
+        # Paired with the ValueError catch below: a wrong-shaped config
+        # value is a value error, not a caller programming error.
+        raise ValueError("tool_permissions must be an object.")  # noqa: TRY004
     permissions = dict(DEFAULT_TOOL_PERMISSIONS)
     logger = get_logger()
     for name, policy in value.items():

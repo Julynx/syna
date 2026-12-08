@@ -172,7 +172,9 @@ def edit_file(file_path, operations: list[dict]):
         ref = data["line_num_or_range"]
         start, end = ref if isinstance(ref, (list, tuple)) else (ref, ref)
         if not (isinstance(start, int) and isinstance(end, int)):
-            raise ValueError(f"line_num_or_range must be integers, got: {ref!r}")
+            # The ValueError contract for edit operations is pinned by
+            # tests and surfaces as a tool error result, not a crash.
+            raise ValueError(f"line_num_or_range must be integers, got: {ref!r}")  # noqa: TRY004
         if start > end:
             raise ValueError(f"Invalid range: start {start} is after end {end}")
         if not 1 <= start <= len(lines) or not 1 <= end <= len(lines):
@@ -192,7 +194,9 @@ def edit_file(file_path, operations: list[dict]):
         if op_type not in required_keys:
             raise ValueError(f"Unknown edit operation type: {op_type!r}")
         if not isinstance(data, dict):
-            raise ValueError(
+            # The ValueError contract for edit operations is pinned by
+            # tests and surfaces as a tool error result, not a crash.
+            raise ValueError(  # noqa: TRY004
                 f"The payload for '{op_type}' must be an object; got {data!r}"
             )
         missing = [key for key in required_keys[op_type] if key not in data]

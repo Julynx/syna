@@ -15,7 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
 from _runner import MonkeyPatch, run_suite
 
-import syna.capabilities.tools as tools
+from syna.capabilities import tools
 from syna.capabilities.tools import command_runtime_limit_s, execute_command
 from syna.protocol.parse import build_hung_call_notice
 from syna.state import pop_last_exit_code

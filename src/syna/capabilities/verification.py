@@ -127,7 +127,7 @@ def run_verification(summary: str):
         }
     effort = load_verifier_effort()
 
-    from ..conversation.session import VALID_THINKING_EFFORTS, create_model_client  # noqa: PLC0415
+    from ..conversation.session import VALID_THINKING_EFFORTS, create_model_client
 
     if effort is not None and effort not in VALID_THINKING_EFFORTS:
         return {

@@ -6,8 +6,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
-from syna.capabilities.editor import edit_file, is_create_only
 from _runner import run_suite
+
+from syna.capabilities.editor import edit_file, is_create_only
 
 
 def _temp_path(name: str) -> Path:

@@ -29,6 +29,7 @@ def main() -> None:
         capture_output=True,
         text=True,
         timeout=120,
+        check=False,
     )
     print(completed.stdout, end="")
     if completed.stderr:

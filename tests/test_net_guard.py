@@ -114,7 +114,7 @@ def test_hostname_resolving_private_is_blocked(monkeypatch):
     def fake_getaddrinfo(host, port):
         return [(2, 1, 6, "", ("127.0.0.1", 0))]
 
-    monkeypatch.setattr(net_guard, "load_config", lambda: {})
+    monkeypatch.setattr(net_guard, "load_config", dict)
     monkeypatch.setattr(net_guard.socket, "getaddrinfo", fake_getaddrinfo)
     net_guard._dns_cache.clear()
 
@@ -127,7 +127,7 @@ def test_hostname_resolving_public_is_allowed(monkeypatch):
     def fake_getaddrinfo(host, port):
         return [(2, 1, 6, "", ("93.184.216.34", 0))]
 
-    monkeypatch.setattr(net_guard, "load_config", lambda: {})
+    monkeypatch.setattr(net_guard, "load_config", dict)
     monkeypatch.setattr(net_guard.socket, "getaddrinfo", fake_getaddrinfo)
     net_guard._dns_cache.clear()
 
@@ -138,7 +138,7 @@ def test_unresolvable_hostname_is_allowed(monkeypatch):
     def fake_getaddrinfo(host, port):
         raise OSError("name resolution failed")
 
-    monkeypatch.setattr(net_guard, "load_config", lambda: {})
+    monkeypatch.setattr(net_guard, "load_config", dict)
     monkeypatch.setattr(net_guard.socket, "getaddrinfo", fake_getaddrinfo)
     net_guard._dns_cache.clear()
 
@@ -152,7 +152,7 @@ def test_resolution_is_cached(monkeypatch):
         calls.append(host)
         return [(2, 1, 6, "", ("93.184.216.34", 0))]
 
-    monkeypatch.setattr(net_guard, "load_config", lambda: {})
+    monkeypatch.setattr(net_guard, "load_config", dict)
     monkeypatch.setattr(net_guard.socket, "getaddrinfo", fake_getaddrinfo)
     net_guard._dns_cache.clear()
 
@@ -347,7 +347,7 @@ def test_allow_private_networks_toggle(monkeypatch):
 
 
 def test_check_url_scheme_handling(monkeypatch):
-    monkeypatch.setattr(net_guard, "load_config", lambda: {})
+    monkeypatch.setattr(net_guard, "load_config", dict)
     net_guard._dns_cache.clear()
     blocked = net_guard.check_url("http://127.0.0.1:8000/")
     assert not blocked.allowed
@@ -385,7 +385,7 @@ def test_guard_route_neutralizes_public_script_hosts():
 
 
 def test_guard_route_neutralizes_wildcard_host_and_scoped_path(monkeypatch):
-    monkeypatch.setattr(net_guard, "load_config", lambda: {})
+    monkeypatch.setattr(net_guard, "load_config", dict)
     net_guard._dns_cache.clear()
     session = BrowserSession()
     wildcard = FakeRoute("https://tracker.id5-sync.com/frame.js")
@@ -405,7 +405,7 @@ def test_guard_route_neutralizes_wildcard_host_and_scoped_path(monkeypatch):
 
 def test_guard_route_leaves_lookalike_urls_alone(monkeypatch):
     """A query-string lookalike must not neutralize an innocent page."""
-    monkeypatch.setattr(net_guard, "load_config", lambda: {})
+    monkeypatch.setattr(net_guard, "load_config", dict)
     net_guard._dns_cache.clear()
     session = BrowserSession()
     route = FakeRoute("https://bank.com/?x=http://sub.id5-sync.com/y")
@@ -416,7 +416,7 @@ def test_guard_route_leaves_lookalike_urls_alone(monkeypatch):
 
 
 def test_guard_route_continues_public_and_aborts_private(monkeypatch):
-    monkeypatch.setattr(net_guard, "load_config", lambda: {})
+    monkeypatch.setattr(net_guard, "load_config", dict)
     net_guard._dns_cache.clear()
     session = BrowserSession()
     public = FakeRoute("https://example.com/style.css")
@@ -442,7 +442,7 @@ def test_websocket_observer_kills_private_connections():
 
 
 def test_websocket_observer_leaves_public_connections(monkeypatch):
-    monkeypatch.setattr(net_guard, "load_config", lambda: {})
+    monkeypatch.setattr(net_guard, "load_config", dict)
     net_guard._dns_cache.clear()
     session = BrowserSession()
 

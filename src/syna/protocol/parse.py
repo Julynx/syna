@@ -27,6 +27,7 @@ from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path, PurePosixPath
 
+from ..ask_utils import TurnCancelled
 from ..capabilities.browser import browser_deadline_s
 from ..capabilities.processes import wait_for_deadline_s
 from ..capabilities.tools import (
@@ -51,17 +52,18 @@ from ..config import (
     load_output_limit_chars,
     load_tool_call_timeout_s,
 )
-from ..ask_utils import TurnCancelled
 from ..interaction import (
     InteractionCancelled,
     InteractionError,
-    ask as ask_interactive,
     get_responder,
     register_responder,
     unregister_responder,
 )
-from ..pod_io import pod_copy_to, pod_exec
+from ..interaction import (
+    ask as ask_interactive,
+)
 from ..permissions import permission_for
+from ..pod_io import pod_copy_to, pod_exec
 from ..runtime import is_unleashed, session_storage_path
 from ..state import (
     ToolCancelled,

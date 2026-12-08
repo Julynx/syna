@@ -17,7 +17,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
 from _runner import run_suite
 
-from syna import interaction, pod_init, server as server_module, state
+from syna import interaction, pod_init, state
+from syna import server as server_module
 from syna.capabilities import processes, rewind, subagents
 from syna.conversation import session as session_module
 from syna.conversation.session import AgentSession

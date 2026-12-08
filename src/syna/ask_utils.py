@@ -11,13 +11,13 @@ from pathlib import Path
 import httpx
 
 from .config import (
+    cache_control_fields,
     get_env,
     get_logger,
-    load_config,
-    cache_control_fields,
-    sticky_routing_fields,
-    opencode_session_headers,
     is_opencode_go_base_url,
+    load_config,
+    opencode_session_headers,
+    sticky_routing_fields,
 )
 from .protocol.images import redact_image_data
 
@@ -156,7 +156,7 @@ def friendly_go_error(exc) -> str | None:
         return None
     if not is_opencode_go_base_url(get_env().get("BASE_URL")):
         return None
-    status = getattr(exc, "status_code")
+    status = exc.status_code
     detail = str(getattr(exc, "body", "") or getattr(exc, "message", "") or "")
     lowered = detail.lower()
     if status == 401:

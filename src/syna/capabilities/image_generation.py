@@ -50,7 +50,7 @@ def load_image_settings() -> ImageSettings:
     """
     env = get_env()
     model = (env.get("IMAGE_MODEL") or "").strip() or DEFAULT_IMAGE_MODEL
-    from ..conversation.session import is_openrouter  # noqa: PLC0415
+    from ..conversation.session import is_openrouter
 
     if not is_openrouter():
         model = None

@@ -2,6 +2,8 @@
 
 import re
 
+from ..config import read_asset_text
+from ..runtime import is_unleashed
 from .channel import (
     content_text,
     harness_notice,
@@ -9,8 +11,6 @@ from .channel import (
     unwrap_channel,
     wrap_channel,
 )
-from ..config import read_asset_text
-from ..runtime import is_unleashed
 
 COMPACTION_CHANNEL_KIND = "COMPACTION"
 COMPACTION_NOTE_PREFIX = "[System]: [Compaction] "

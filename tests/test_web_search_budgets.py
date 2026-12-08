@@ -162,7 +162,7 @@ def test_browser_is_created_exactly_once_under_a_race(monkeypatch: MonkeyPatch):
         barrier.wait()
         try:
             browsers.append(web_search._get_browser())
-        except Exception as exc:  # noqa: BLE001 - collected and asserted below
+        except Exception as exc:
             errors.append(exc)
 
     threads = [

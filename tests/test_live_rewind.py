@@ -20,6 +20,7 @@ Covers, in order:
    leaves a harness notice explaining the rewound state.
 """
 
+import contextlib
 import sys
 import threading
 import time
@@ -41,8 +42,8 @@ from syna import pod_init
 from syna.capabilities import processes, rewind
 from syna.capabilities.tools import process as process_tool
 from syna.conversation.session import AgentSession
-from syna.protocol.channel import is_channel_message, unwrap_channel
 from syna.protocol import parse as parse_module
+from syna.protocol.channel import is_channel_message, unwrap_channel
 from syna.server import SessionRecord
 from syna.state import (
     create_container,
@@ -80,14 +81,10 @@ def main():
         check_rewind_stops_background_work(container)
     finally:
         unregister_container()
-        try:
+        with contextlib.suppress(Exception):
             processes.drop_registry(container)
-        except Exception:
-            pass
-        try:
+        with contextlib.suppress(Exception):
             destroy_container(container)
-        except Exception:
-            pass
     report("ALL CHECKS PASSED", all(results))
     return 0 if all(results) else 1
 

@@ -15,12 +15,13 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
-from syna.conversation.session import AgentSession
-from syna.capabilities.tools import TOOL_REGISTRY
-from syna.capabilities.processes import ProcessRecord, registry_for
-from syna.server import SessionRecord, _inbox_item_from_message
 from _runner import run_suite
 from test_tool_feedback import FakeChat, FakeMessage, _make_tool_call
+
+from syna.capabilities.processes import ProcessRecord, registry_for
+from syna.capabilities.tools import TOOL_REGISTRY
+from syna.conversation.session import AgentSession
+from syna.server import SessionRecord, _inbox_item_from_message
 
 
 def _make_record():
@@ -149,7 +150,7 @@ def _run_injecting_turn():
 
 
 def test_injection_lands_after_tool_results_before_next_request():
-    session, events = _run_injecting_turn()
+    session, _events = _run_injecting_turn()
     roles = [message["role"] for message in session.messages]
     assert roles == [
         "system",
@@ -312,7 +313,7 @@ def test_notice_batching_drops_collected_outcomes():
     )
     first = record.inbox.popleft()
     merged = record._merge_notice_batch(first)
-    kind, body = unwrap_channel(merged["content"])
+    _kind, body = unwrap_channel(merged["content"])
     assert "already collected" not in body
     assert "fresh notice" in body
     print("PASS a collected outcome is dropped from the batch")

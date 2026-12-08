@@ -10,6 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
 from _runner import run_suite
 
+from syna.capabilities.tools import TOOL_REGISTRY
 from syna.protocol.channel import (
     format_tool_result_content,
     is_channel_message,
@@ -23,7 +24,6 @@ from syna.protocol.context import (
     recent_window_size,
 )
 from syna.state import build_pod_host_config, register_container, unregister_container
-from syna.capabilities.tools import TOOL_REGISTRY
 
 
 class FakePod:

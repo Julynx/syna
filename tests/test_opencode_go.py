@@ -13,6 +13,7 @@ import json
 import sys
 import time
 from pathlib import Path
+from typing import ClassVar
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
@@ -241,8 +242,8 @@ def test_friendly_go_error_classification(monkeypatch):
 
 
 def test_ask_question_translates_go_errors(monkeypatch):
-    import syna.config as config_module
     import syna.ask_utils as ask_utils_module
+    import syna.config as config_module
     from syna.ask_utils import ask_question
 
     class FailingChat:
@@ -423,7 +424,7 @@ def test_chat_response_tolerates_missing_fingerprint():
     class FakeWireResponse:
         status_code = 200
         text = ""
-        headers = {}
+        headers: ClassVar[dict] = {}
 
     result = unmarshal_json_response(components.ChatResult, FakeWireResponse(), body)
     assert result.model == "glm-5.3-flash"
@@ -460,7 +461,7 @@ def test_go_model_facts_parsing(monkeypatch):
         "deepseek-v4.1-flash": True,
         "beam-free": False,
     }, "image/* input modalities mark image support"
-    url, headers, timeout = calls[0]
+    url, headers, _timeout = calls[0]
     assert url == "https://opencode.ai/inference/go/v1/models", (
         "the models list hangs off the service root, not the chat path"
     )

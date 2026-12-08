@@ -120,7 +120,7 @@ def test_doh_step_configured_from_keys(monkeypatch):
     step = pod_init.pod_init_steps()[0]
     assert step.enabled is True
     assert step.env["DOH_STAMP"].startswith("sdns://")
-    props, addr, _, provider, _, _ = decode_doh_stamp(step.env["DOH_STAMP_ALT"])
+    _props, addr, _, provider, _, _ = decode_doh_stamp(step.env["DOH_STAMP_ALT"])
     assert addr == b"149.112.112.10"
     assert provider == b"dns10.quad9.net:443"
     assert "DOH_NEEDS_BOOTSTRAP" not in step.env
@@ -368,7 +368,7 @@ def test_system_prompt_drops_the_shared_bullet_when_empty(monkeypatch):
         home = Path(tempfile.mkdtemp())
         if with_empty_dir:
             (home / "shared").mkdir()
-        monkeypatch.setattr(pod_init, "get_data_home", lambda: home)
+        monkeypatch.setattr(pod_init, "get_data_home", lambda home=home: home)
         prompt = session_module.build_prompt()
         assert "contains files the user chose" not in prompt, prompt
         assert "{{POD_SHARED_PATH}}" not in prompt

@@ -8,22 +8,20 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
 from _runner import run_suite
 
+from syna import permissions
 from syna.capabilities import tools
+from syna.capabilities.tools import TOOL_REGISTRY
+from syna.interaction import register_responder, unregister_responder
 from syna.permissions import (
     ACTION_TOOL_NAMES,
     DEFAULT_TOOL_PERMISSIONS,
     WORKFLOW_TOOL_NAMES,
     normalize_tool_permissions,
-)
-from syna.capabilities.tools import TOOL_REGISTRY
-from syna.permissions import (
     permission_for,
 )
 from syna.protocol import parse
 from syna.protocol.tool_schemas import get_tool_definitions
 from syna.state import set_last_exit_code
-from syna import permissions
-from syna.interaction import register_responder, unregister_responder
 
 
 def _tool_call(arguments: dict) -> dict:

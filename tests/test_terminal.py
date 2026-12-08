@@ -345,7 +345,7 @@ def test_question_is_answered_by_the_next_prompt_line():
 
     session.run_turn = run_turn
     state = {}
-    chat, session, said = _make_chat(
+    chat, session, _said = _make_chat(
         [
             "work",
             lambda: _wait(lambda: state["chat"].terminal.pending_question.active),

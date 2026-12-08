@@ -1,0 +1,84 @@
+#!/bin/bash
+# Pre-push: run the same gates the Tests workflow runs, locally, before
+# the remote ever sees the commit. Pushing is blocked until they pass.
+#
+# Gates (matching .github/workflows/tests.yml):
+# 1. ruff check + ruff format --check (same pinned version, same config).
+# 2. Every offline test suite, skipping the same live/browser suites CI
+#    skips (they need a real browser, a real API key, or real spend).
+#
+# A push can always be forced with `git push --no-verify`; the hook is a
+# gate, not a cage.
+
+RUFF_VERSION="0.17.4"
+
+# Resolve a runner: prefer the pinned uvx, then uv tool run, then local
+# ruff. Windows git-bash needs the .exe suffix spelled out on the call,
+# so each probe echoes the exact name that resolved.
+find_runner() {
+    if command -v uvx >/dev/null 2>&1; then echo uvx
+    elif command -v uvx.exe >/dev/null 2>&1; then echo uvx.exe
+    elif command -v uv >/dev/null 2>&1; then echo uv
+    elif command -v uv.exe >/dev/null 2>&1; then echo uv.exe
+    elif command -v ruff >/dev/null 2>&1; then echo ruff
+    elif command -v ruff.exe >/dev/null 2>&1; then echo ruff.exe
+    else echo none
+    fi
+}
+
+runner=$(find_runner)
+case "$runner" in
+    uvx|uvx.exe)
+        ruff() { "$runner" "ruff@${RUFF_VERSION}" "$@"; }
+        ;;
+    uv|uv.exe)
+        ruff() { "$runner" tool run "ruff@${RUFF_VERSION}" "$@"; }
+        ;;
+    ruff|ruff.exe)
+        echo "warning: uv not found; using local ruff instead of the pinned" \
+            "${RUFF_VERSION} - versions may disagree." >&2
+        ;;
+    *)
+        echo "error: neither uvx, uv, nor ruff is installed; cannot check" >&2
+        echo "Install uv (https://docs.astral.sh/uv/) or run:" >&2
+        echo "pip install ruff==${RUFF_VERSION}" >&2
+        exit 1
+        ;;
+esac
+
+echo "pre-push: ruff check"
+ruff check src tests evals || {
+    echo "" >&2
+    echo "push blocked: ruff check failed." >&2
+    exit 1
+}
+
+echo "pre-push: ruff format --check"
+ruff format --check . || {
+    echo "" >&2
+    echo "push blocked: ruff format --check failed." >&2
+    exit 1
+}
+
+echo "pre-push: offline test suites"
+skipped=" test_browser_health test_browser_read_tables test_browser_screenshot"
+skipped="$skipped test_live_search_diagnose test_live_text_to_image"
+skipped="$skipped test_live_truthfulness test_live_web_search"
+skipped="$skipped test_live_background_work test_live_cli test_live_unleashed_smoke"
+skipped="$skipped test_live_opencode_go test_live_rewind test_stale_socket_selfheal"
+failed=0
+for suite in tests/test_*.py; do
+    name="$(basename "$suite" .py)"
+    case "$skipped" in
+        *" $name "*) echo "SKIP $name (live or browser suite)"; continue ;;
+    esac
+    echo "RUN $name"
+    python "$suite" || failed=1
+done
+if [ "$failed" -ne 0 ]; then
+    echo "" >&2
+    echo "push blocked: offline test suites failed." >&2
+    exit 1
+fi
+
+echo "pre-push: all local gates passed."

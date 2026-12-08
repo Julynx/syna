@@ -36,13 +36,6 @@ from ..config import (
     load_process_max_runtime_s,
     load_wait_for_timeout,
 )
-from ..state import (
-    ToolCancelled,
-    get_background_record,
-    get_cancel_event,
-    get_container,
-    get_runtime_key,
-)
 from ..runtime import (
     host_process_creation_options,
     host_shell_argv,
@@ -50,6 +43,13 @@ from ..runtime import (
     session_storage_path,
     terminate_process_tree,
     workspace_root,
+)
+from ..state import (
+    ToolCancelled,
+    get_background_record,
+    get_cancel_event,
+    get_container,
+    get_runtime_key,
 )
 
 # Both foreground (execute_command) and background (spawn) pod commands
@@ -96,7 +96,7 @@ PGID_WAIT_S = 4.0
 # the process watcher raced a tool call's exec). All pod calls in the
 # codebase go through the shared helpers in `pod_io`; this module
 # re-exports them for `subagents.py`.
-from ..pod_io import pod_copy_to, pod_exec  # noqa: E402,F401  (re-export)
+from ..pod_io import pod_copy_to, pod_exec  # noqa: F401  (re-export)
 
 
 @dataclass
