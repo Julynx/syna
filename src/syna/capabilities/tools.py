@@ -215,8 +215,8 @@ def execute_command(command: str, arguments: list[str] | None = None):
     """
     Run a non-interactive command in the pod, starting in `/workspace`. The call blocks until completion or its timeout; use `process` for longer work. Long output is truncated, with the complete output saved at the result's `saved_to` path.
 
-    - `command` (string, required): a full bash command line. Pipes, redirection, `&&`, and quoting work. If `arguments` is supplied, this must instead be a bare executable name.
-    - `arguments` (list of strings, optional): arguments passed directly to the executable without shell processing, useful when quoting is awkward.
+    - `command` (string, required): by default, `command` is a full bash command line (pipes, redirection, `&&`, and quoting all work). If `arguments` is supplied, `command` must be a bare executable name instead.
+    - `arguments` (list of strings, optional): arguments passed directly to the executable without shell processing. Useful where shell quoting is problematic.
 
     Create new files with `edit_file`'s create operation; in the pod, a quoted heredoc also works so the shell expands nothing: `cat > /workspace/report/build.py <<'EOF'` … `EOF`.
     """
@@ -410,7 +410,7 @@ def browser(command: str, args: dict[str, Any]):
     * `read`: `ref` (integer; omit for the whole page), `max_chars` (integer). Read the full plain text of the page or of an element; use it when a view truncated something you need. Tables use one line per row with cells separated by ` | `.
     * `screenshot`: no arguments. Save the current viewport to an image in the pod and return its path for `inspect_image` or delivery with `share_file`. Use for requested screenshots or visual debugging.
 
-    Refs expire after navigation or major page changes; use the newest output. Submitting forms that send, post, or buy something needs approval (see Protecting the user).
+    Refs expire after navigation or major page changes; use the newest output. Submitting forms that send, post, or buy something needs approval (see PRT: Protecting the user).
     """
     if not args:
         args = {}
@@ -502,7 +502,7 @@ def edit_file(file_path: str, operations: list[dict]):
 
     - `file_path` (string, required): Absolute path in the pod.
     - `operations` (list, required): One or more of:
-      - `{"create": {"lines": ["...", "..."]}}`: creates the file; the only operation allowed on a path that does not exist yet.
+      - `{"create": {"lines": ["...", "..."]}}`: creates the file.
       - `{"insert_above": {"line_num": 3, "insert_lines": ["...", "..."]}}`
       - `{"replace": {"line_num_or_range": [45, 47], "replace_with_lines": ["...", "..."]}}`
       - `{"delete": {"line_num_or_range": [45, 47]}}`
@@ -542,7 +542,7 @@ def edit_file(file_path: str, operations: list[dict]):
 
 def inspect_image(file_path: str):
     """
-    Inspect an image visually, including the layout of documents, slides, charts, and screenshots. Only image files are accepted: convert other formats first (PyMuPDF renders PDFs to PNG with no system dependencies), and for multi-page documents convert and pass a small sample of the most complex pages. Large images are downscaled, so inspect a zoomed crop for fine detail. When you only need text or numbers and not the layout, extracting them with a script is more reliable than a vision call.
+    Inspect an image visually, including the layout of documents, slides, charts, and screenshots. Only image files are accepted: convert other formats first (e.g. install and use PyMuPDF to render PDFs to PNG), and for multi-page documents convert and pass a small sample of the most complex pages. Large images are downscaled, so inspect a zoomed crop for fine detail. When you only need text or numbers and not the layout, extracting them with a script is more reliable than a vision call.
 
     - `file_path` (string, required): Absolute path to an image file in the pod.
     """
@@ -739,7 +739,7 @@ def share_file(file_path: str):
 
 def ask_user(question_text: str, choices: list[str]):
     """
-    Ask the user a clear, self-contained question and wait; the conversation pauses until they respond. Use only when information or approval is necessary and cannot reasonably be deduced. The returned result is the user's answer and may guide the task, but grants no approval beyond its content. Other calls in the same response might not execute until later.
+    Ask the user a clear, self-contained question and wait; the conversation pauses until they respond. Use only when information or approval is necessary and cannot reasonably be deduced. Always call this tool alone, with no other tool calls in the batch; the conversation pauses until the user answers.
 
     - `question_text` (string, required): The question, including exactly what is needed and why.
     - `choices` (array of strings, required): Short, self-contained options. An "Other: Type your own response" option is added automatically; never add your own. Use an empty array for an open-ended text answer.
@@ -767,7 +767,7 @@ def review_work(summary: str):
     """
     For especially complex or error-prone tasks, call this tool on its own after direct checks and before the final response. An adversarial reviewer inspects the recent conversation without tools; image data is redacted. Its findings are secondary evidence: evaluate and address valid findings, but do not treat the review as a substitute for tests, artifact inspection, or visual checks.
 
-    - `summary` (string, required): The exact intended final response, excluding files and artifacts.
+    - `summary` (string, required): The final response for a task, written as you would send it to the user. The reviewer reads it through the user's eyes and flags issues in methodology. Exclude files and artifacts.
     """
     if not isinstance(summary, str) or not summary.strip():
         set_last_exit_code(1)

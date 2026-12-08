@@ -383,7 +383,7 @@ def test_host_prompt_and_schemas_have_no_pod_or_environment_references():
         assert POD_PATH_PATTERN.search(serialized_schemas) is None
         assert "host workspace" in prompt
         assert "host's native shell" in serialized_schemas
-        assert "Your notes go in a notes file under `.syna/` in the launch" in prompt
+        assert "create a notes file under `.syna/` in the launch" in prompt
         assert "notes/progress.md`)" in prompt
 
 
