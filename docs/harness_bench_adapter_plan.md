@@ -379,6 +379,7 @@ Fix in `src/syna/config.py`: add an opt-in for proxied Go traffic.
 ```python
 OPENCODE_GO_SESSION_HEADERS_ENV = "OPENCODE_GO_SESSION_HEADERS"
 
+
 def opencode_session_headers(session_id: str | None) -> dict:
     if not session_id:
         return {}
@@ -474,8 +475,14 @@ General suite:
 
 ```python
 GENERAL_EXCLUDED_TOOLS = (
-    "web_search", "browser", "subagent", "speech_to_text",
-    "text_to_speech", "text_to_image", "review_work", "share_file",
+    "web_search",
+    "browser",
+    "subagent",
+    "speech_to_text",
+    "text_to_speech",
+    "text_to_image",
+    "review_work",
+    "share_file",
 )
 ```
 
@@ -484,8 +491,13 @@ frontends:
 
 ```python
 MULTIMODAL_EXCLUDED_TOOLS = (
-    "web_search", "subagent", "speech_to_text",
-    "text_to_speech", "text_to_image", "review_work", "share_file",
+    "web_search",
+    "subagent",
+    "speech_to_text",
+    "text_to_speech",
+    "text_to_image",
+    "review_work",
+    "share_file",
 )
 ```
 
