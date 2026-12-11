@@ -39,9 +39,12 @@ Each harness keeps its own behavior.
 Key facts:
 
 - 274 general tasks plus 26 multimodal tasks.
-- Six task families: software, business operations, systems, research and
-  analysis, web development, content production.
-- Each task has 3 to 7 scored modules. 1,408 modules across the suite.
+- Six task families: software engineering, business operations, systems
+  engineering, research and analysis, web development, content production.
+- Each task has 4 to 8 scored cases (mean 5.7). The 274 general tasks carry
+  1,552 cases; the 26 multimodal tasks add 130, for 1,682 across the suite.
+  The paper's snapshot reported 1,408 modules with 3 to 7 per task; the repo
+  has grown since. This plan uses the current release.
 - Scoring is deterministic. A hidden oracle checks the final workspace in an
   offline grader container. No judge model decides the core score.
 - Safety gates can zero a task: protected files, unsafe artifacts, or changes
@@ -624,7 +627,8 @@ maps this document into Syna's `.env` and `config.json`.
 ### 9.4 Dockerfile
 
 ```dockerfile
-FROM python:3.12-slim-bookworm@sha256:<pinned-digest>
+# Same base digest every existing Harness-Bench harness image pins.
+FROM python:3.12-slim-bookworm@sha256:d50fb7611f86d04a3b0471b46d7557818d88983fc3136726336b2a4c657aa30b
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
@@ -776,7 +780,8 @@ separate. Ranges come from other harnesses, not from Syna.
 
 ### 11.1 Unit prices
 
-From the OpenCode Go models endpoint:
+From the OpenCode Go models endpoint. Only `glm-5.3-flash` is used; the
+`kimi-k3.1-pro` row is kept for reference only.
 
 | Model | Fresh input / 1M | Cached read / 1M | Output / 1M |
 | --- | ---: | ---: | ---: |
@@ -794,11 +799,10 @@ seven existing harnesses, then the lowest to highest harness result.
 | Model | 274 general | 26 multimodal | All 300 |
 | --- | ---: | ---: | ---: |
 | GLM Flash high | $12.25 ($2.41 to $28.88) | $5.08 ($0.81 to $12.59) | $17.33 ($3.22 to $41.47) |
-| Kimi K3.1 Pro high (proxy) | $81.59 ($57.21 to $104.59) | $40.32 ($15.47 to $52.21) | $121.92 ($72.68 to $156.80) |
 
-The Kimi row is a proxy. The paper measured the original K3, not K3.1 Pro.
-K3.1 Pro's prices are exactly two thirds of K3's, so the cost was scaled by
-two thirds. Token use may differ. Treat the Kimi numbers as rough.
+We run GLM-5.3-Flash only. The paper also measured Kimi-K3, whose costs run
+roughly ten times higher on the general suite; that model is out of budget
+for us and no Kimi runs are planned.
 
 GLM general tasks averaged about 393K tokens per task, about 108M tokens
 across 274 tasks.
@@ -811,29 +815,24 @@ runner.
 | Stage | Cap |
 | --- | --- |
 | Offline tests | $0, mock model |
-| One canary task, one model | $1 |
+| One canary task | $1 |
 | Two canary tasks | $2 total |
-| Full general suite, GLM | $35 |
-| Full general suite, Kimi | $130 |
-| Multimodal suite, GLM | $15 |
-| Multimodal suite, Kimi | $60 |
+| Full general suite, GLM Flash | $35 |
+| Multimodal suite, GLM Flash | $15 |
 
 ### 11.4 Go allowance
 
 The dollar figures are usage equivalents, not always cash. Go's allowance,
-assuming one model only:
+one model:
 
 | Model | Go monthly | Go Plus monthly | Go 5-hour | Go Plus 5-hour |
 | --- | ---: | ---: | ---: | ---: |
 | GLM Flash | $60 | $180 | $12 | $36 |
-| Kimi K3.1 Pro | $60 | $120 | $12 | $24 |
 
-Weekly limits are half the monthly. Models share one allowance.
+Weekly limits are half the monthly.
 
 - GLM general suite fits Go monthly, but maybe not one 5-hour window.
-- Kimi general suite exceeds Go monthly and does not fit the Go Plus weekly
-  window.
-- Multimodal adds to the same shared allowance.
+- Multimodal adds to the same window.
 
 ---
 
@@ -861,9 +860,8 @@ Weekly limits are half the monthly. Models share one allowance.
 | # | Check | Passes when |
 | --- | --- | --- |
 | A1 | Canary, GLM Flash high | Session completes, workspace has deliverables, no `.syna` in workspace, proxy records usage, oracle returns a score. |
-| A2 | Canary, Kimi high | Same, with correct session headers. |
-| A3 | Full general suite, GLM high | All 274 tasks produce results, no harness-side infrastructure errors, scores aggregate. |
-| A4 | Full multimodal suite, GLM high | Browser works inside the container and frontends verify. |
+| A2 | Full general suite, GLM high | All 274 tasks produce results, no harness-side infrastructure errors, scores aggregate. |
+| A3 | Full multimodal suite, GLM high | Browser works inside the container and frontends verify. |
 
 ### 12.3 Reporting
 
@@ -916,7 +914,7 @@ in the fork.
 
 None block implementation.
 
-1. Which model first? GLM Flash is recommended. Kimi second.
+1. Model? GLM-5.3-Flash, fixed. No second model: Kimi is out of budget.
 2. Fork or upstream PR? Start local. Upstream later if wanted.
 3. Multimodal image timing? After the general suite.
 4. Trajectory export? Optional. The trace files are enough for scoring.
