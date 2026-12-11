@@ -831,6 +831,61 @@ def test_config_migration_bumps_the_stale_output_limit():
         config_module.load_config.cache_clear()
 
 
+def test_config_migration_bumps_the_stale_keep_chars():
+    """A seeded 200 elide_keep_chars becomes 400: structure-preserving.
+
+    Version 5 raises the excerpt so a line-aware elision can keep the
+    line count and numbering of a typical numbered read, which a
+    400-character excerpt structurally cannot. A different value is a
+    deliberate user choice and survives; the stale seed is dropped in
+    any numeric shape, like the output-limit seed.
+    """
+    import syna.config as config_module
+
+    home_override = tempfile.mkdtemp(prefix="syna-migrate-v5-")
+    config_path = Path(home_override) / "config.json"
+    stale = {"config_version": 4, "elide_keep_chars": 200}
+    config_path.write_text(json.dumps(stale), encoding="utf-8")
+    previous = os.environ.get("SYNA_HOME")
+    os.environ["SYNA_HOME"] = home_override
+    paths.get_data_home.cache_clear()
+    config_module.load_config.cache_clear()
+    try:
+        merged = config_module.load_config()
+        assert merged["elide_keep_chars"] == 400, (
+            "the stale 200 must not mask the new 400 default"
+        )
+        on_disk = json.loads(config_path.read_text(encoding="utf-8"))
+        assert "elide_keep_chars" not in on_disk, (
+            "persisted: the user file drops the stale seed"
+        )
+        assert on_disk["config_version"] == config_module.CONFIG_VERSION
+
+        chosen = {"config_version": 4, "elide_keep_chars": 150}
+        config_path.write_text(json.dumps(chosen), encoding="utf-8")
+        config_module.load_config.cache_clear()
+        merged = config_module.load_config()
+        assert merged["elide_keep_chars"] == 150, (
+            "a user's explicit non-default keep_chars is a choice"
+        )
+
+        for stale_shape in ("200", 200.0):
+            stale = {"config_version": 4, "elide_keep_chars": stale_shape}
+            config_path.write_text(json.dumps(stale), encoding="utf-8")
+            config_module.load_config.cache_clear()
+            merged = config_module.load_config()
+            assert merged["elide_keep_chars"] == 400, (
+                f"the stale seed as {stale_shape!r} must become 400"
+            )
+    finally:
+        if previous is None:
+            os.environ.pop("SYNA_HOME", None)
+        else:
+            os.environ["SYNA_HOME"] = previous
+        paths.get_data_home.cache_clear()
+        config_module.load_config.cache_clear()
+
+
 def test_bundled_config_ships_the_current_version_stamp():
     """The bundled defaults carry the current stamp so fresh seeds never migrate.
 
@@ -936,6 +991,7 @@ def main():
             test_bundled_assets_resolve,
             test_bundled_config_carries_direct_indexed_keys,
             test_config_migration_bumps_the_stale_output_limit,
+            test_config_migration_bumps_the_stale_keep_chars,
             test_bundled_config_ships_the_current_version_stamp,
             test_load_config_merges_defaults_under_user_values,
             test_config_migration_repairs_a_stale_default,

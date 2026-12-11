@@ -689,7 +689,10 @@ def test_session_elides_old_outputs_under_token_budget():
     assert "[output elided; full text in /tool_outputs/" in body, (
         "excerpt survives the budget path"
     )
-    assert body.count("x") < 400, "the middle of the output must be gone"
+    assert body.count("x") < 900, (
+        "only the excerpt's head and tail stubs keep x's (800 chars at the"
+        " 400-char default); the 24000-char middle must be gone"
+    )
     assert body.rstrip().endswith("</result>")
 
 

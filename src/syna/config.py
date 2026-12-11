@@ -345,20 +345,20 @@ def load_config() -> dict[str, Any]:
 # versions. The bundled config.json ships the current value, so fresh
 # seeds never migrate; existing files get the stamp the first time the
 # migration runs.
-CONFIG_VERSION = 4
+CONFIG_VERSION = 5
 
 
-def _is_stale_output_limit_seed(value: Any) -> bool:
-    """Whether a value is the old seeded default in any numeric shape.
+def _matches_seed(value: Any, seed: int) -> bool:
+    """Whether a value is the given old seeded default in any numeric shape.
 
-    The seed ships as the number 40000, but a hand edit can carry the
-    same value as a string or a float; all of them are the stale seed,
-    not a deliberate choice, and must not pin the old fixed budget.
+    Seeds ship as numbers, but a hand edit can carry the same value as a
+    string or a float; all of them are the stale seed, not a deliberate
+    choice, and must not pin the old default forever.
     """
     if isinstance(value, bool):
         return False
     try:
-        return int(value) == 40000
+        return int(value) == seed
     except (TypeError, ValueError):
         return False
 
@@ -385,6 +385,11 @@ def _migrate_config(
     seed wins over the dynamic default the same way the stale timeout
     did, so it is dropped and the bundled null (auto) applies.
 
+    Version 5 raises `elide_keep_chars` from the seeded 200 to 400: at
+    an 800-character excerpt the line-aware elision preserves the line
+    count and numbering of a typical numbered read, which a 400-character
+    excerpt structurally cannot. The seeded 200 is dropped the same way.
+
     Each version's work runs only for files stamped below it, so an
     explicit value written alongside a current stamp is a user choice,
     not a stale seed. The corrected file is persisted when possible; a
@@ -402,8 +407,11 @@ def _migrate_config(
     stale_ttl = version < 2 and user_config.get("anthropic_cache_ttl") == "5m"
     retired_min_chars = version < 2 and "elide_min_chars" in user_config
     stale_timeout = version < 3 and user_config.get("timeout_ms") == 120000
-    stale_output_limit = version < 4 and _is_stale_output_limit_seed(
-        user_config.get("max_command_output_chars")
+    stale_output_limit = version < 4 and _matches_seed(
+        user_config.get("max_command_output_chars"), 40000
+    )
+    stale_keep_chars = version < 5 and _matches_seed(
+        user_config.get("elide_keep_chars"), 200
     )
     updated = dict(user_config)
     updated["config_version"] = CONFIG_VERSION
@@ -418,6 +426,9 @@ def _migrate_config(
     if stale_output_limit:
         del updated["max_command_output_chars"]
         merged["max_command_output_chars"] = None
+    if stale_keep_chars:
+        del updated["elide_keep_chars"]
+        merged["elide_keep_chars"] = DEFAULT_ELIDE_KEEP_CHARS
     try:
         temp_path = config_path.with_name(config_path.name + ".tmp")
         with open(temp_path, "w", encoding="utf-8") as config_file:
@@ -427,7 +438,11 @@ def _migrate_config(
         _pending_migration_notice = (
             f"Migrated config.json to version {CONFIG_VERSION}"
             + _migration_change_summary(
-                stale_ttl, retired_min_chars, stale_timeout, stale_output_limit
+                stale_ttl,
+                retired_min_chars,
+                stale_timeout,
+                stale_output_limit,
+                stale_keep_chars,
             )
         )
     except OSError:
@@ -436,7 +451,11 @@ def _migrate_config(
         _pending_migration_notice = (
             f"Migrated config.json to version {CONFIG_VERSION}"
             + _migration_change_summary(
-                stale_ttl, retired_min_chars, stale_timeout, stale_output_limit
+                stale_ttl,
+                retired_min_chars,
+                stale_timeout,
+                stale_output_limit,
+                stale_keep_chars,
             )
             + " (in memory only; the file could not be updated)"
         )
@@ -467,6 +486,7 @@ def _migration_change_summary(
     retired_min_chars: bool,
     stale_timeout: bool,
     stale_output_limit: bool,
+    stale_keep_chars: bool,
 ) -> str:
     """The parenthesized description of what a config migration changed."""
     changes = []
@@ -478,6 +498,8 @@ def _migration_change_summary(
         changes.append(f"timeout_ms 120000 -> {DEFAULT_REQUEST_TIMEOUT_MS}")
     if stale_output_limit:
         changes.append("max_command_output_chars 40000 -> auto")
+    if stale_keep_chars:
+        changes.append(f"elide_keep_chars 200 -> {DEFAULT_ELIDE_KEEP_CHARS}")
     return f" ({'; '.join(changes)})" if changes else ""
 
 
@@ -757,7 +779,7 @@ def load_pod_doh_bootstrap_alt() -> str:
 DEFAULT_USER_MESSAGE_ARCHIVE_MIN_CHARS = 2000
 DEFAULT_USER_MESSAGES_DEST = "/user_messages"
 DEFAULT_ELIDE_USER_MESSAGE_HEAD_CHARS = 300
-DEFAULT_ELIDE_KEEP_CHARS = 200
+DEFAULT_ELIDE_KEEP_CHARS = 400
 DEFAULT_ELIDE_MIN_SAVINGS_TOKENS = 250
 DEFAULT_ELIDE_KEEP_RECENT_TOKENS = 40000
 DEFAULT_VERIFY_LOG_TAIL_CHARS = 128000

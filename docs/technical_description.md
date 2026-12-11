@@ -243,7 +243,7 @@ from the canonical constants in `config.py`.
 | `elide_every_requests`              | Requests between batched elision passes once the message interval is reached (default 10). Batching keeps the conversation prefix stable between passes so the provider prompt cache stays warm; the token-budget path always elides immediately.                             |
 | `elide_min_savings_tokens`          | Token saving a rewrite must reach before elision touches a message (default 250). Rewriting one message re-bills the whole cache suffix after it at the uncached rate, so a rewrite that saves a few dozen tokens is a net loss; when the tokens after the message are large the required saving additionally grows with them (suffix divided by the elision-cadence horizon, `context._rewrite_threshold`). The token-budget path ignores this threshold. |
 | `elide_images`                      | Whether old image attachments are elided like old tool outputs (default `true`): the list-content message becomes a harness notice pointing at the pod file, gated by the same flat token-saving floor.                                                                          |
-| `elide_keep_chars`                  | Half the character budget of a line-aware excerpt that stays in history beside the pointer (default 200, so 400 per excerpt). Keeps the shape of the result visible so the model recalls it without re-reading the file.                                                        |
+| `elide_keep_chars`                  | Half the character budget of a line-aware excerpt that stays in history beside the pointer (default 400, so 800 per excerpt; at 800 the excerpt keeps the line count and numbering of a typical numbered read). Keeps the shape of the result visible so the model recalls it without re-reading the file. |
 | `elide_user_message_head_chars`     | How much of an archived large user message stays in history after elision (default 300); the rest is replaced by a pointer to the verbatim archive file.                                                                                                                      |
 | `user_message_archive_min_chars`    | User message length at which the message is archived verbatim into the pod and annotated with its path (default 2000).                                                                                                                                                        |
 | `user_messages_dest`                | Pod directory holding the archived user messages (default `/user_messages`).                                                                                                                                                                                                  |
@@ -1409,7 +1409,10 @@ shell. A successful edit
 returns a unified diff of the applied change, bounded to a head-and-tail
 view at `DIFF_MAX_CHARS` (2000), empty when the file is unchanged, so the
 model can confirm an edit landed without spending a follow-up `read_file`
-(a live session showed exactly that wasteful re-read pattern).
+(a live session showed exactly that wasteful re-read pattern). Reads
+default to the first 1000 lines (`start` and `limit` narrow them) and
+open with a `[N lines]` header stating the file's total, so the model
+sizes a follow-up window without re-reading or counting.
 
 ### `src/syna/capabilities/imaging.py`
 

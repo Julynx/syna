@@ -60,7 +60,7 @@ def _display_safe(text: str) -> str:
     )
 
 
-def with_line_numbers(lines, start=1, limit=200):
+def with_line_numbers(lines, start=1, limit=1000):
     """Render editable lines with 1-based numbers, `limit` lines from `start`.
 
     `read_file` prepends the file's total line count; this renders the
@@ -79,7 +79,7 @@ def with_line_numbers(lines, start=1, limit=200):
     return "\n".join(return_lines)
 
 
-def read_file(file: Path | str, start=1, limit=200):
+def read_file(file: Path | str, start=1, limit=1000):
     lines, _, _ = _read_lines(file)
     numbered = with_line_numbers([_display_safe(line) for line in lines], start, limit)
     return f"[{len(lines)} lines]\n{numbered}"

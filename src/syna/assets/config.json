@@ -1,5 +1,5 @@
 {
-  "config_version": 4,
+  "config_version": 5,
   "timeout_ms": 200000,
   "retry": {
     "strategy": "backoff",
@@ -26,7 +26,7 @@
   "elide_keep_recent_tokens": 40000,
   "elide_interval_messages": 30,
   "elide_every_requests": 10,
-  "elide_keep_chars": 200,
+  "elide_keep_chars": 400,
   "elide_min_savings_tokens": 250,
   "elide_images": true,
   "elide_user_message_head_chars": 300,
