@@ -7,6 +7,7 @@ Skips cleanly when no container engine is reachable.
 """
 
 import sys
+from contextlib import suppress
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
@@ -171,7 +172,16 @@ def e2e_main():
         )
     finally:
         unregister_responder()
-        destroy_container(_container)
+        # Teardown fails open: GitHub's rootless Docker can answer the
+        # stop call with a 500 on its rootless network cleanup even when
+        # every test passed. A passing run must not die in its cleanup;
+        # force-remove what still can be removed and continue.
+        try:
+            destroy_container(_container)
+        except Exception as exc:
+            print(f"Container teardown failed ({exc}); forcing removal.")
+            with suppress(Exception):
+                _container.remove(force=True)
 
 
 if __name__ == "__main__":
