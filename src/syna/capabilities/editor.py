@@ -114,6 +114,24 @@ def _create_file(file_path, data) -> None:
         ) from exc
 
 
+# The required payload keys per edit operation type, shared by the
+# operation parser and its error messages.
+OPERATION_REQUIRED_KEYS = {
+    "create": ("lines",),
+    "insert_above": ("line_num", "insert_lines"),
+    "replace": ("line_num_or_range", "replace_with_lines"),
+    "delete": ("line_num_or_range",),
+    "replace_string": ("old_string", "new_string"),
+}
+OPERATION_TYPES = ", ".join(sorted(OPERATION_REQUIRED_KEYS))
+
+
+def _short_repr(value, limit: int = 120) -> str:
+    """The repr capped to `limit` characters, so payload echoes stay small."""
+    text = repr(value)
+    return text if len(text) <= limit else text[: limit - 3] + "..."
+
+
 def edit_file(file_path, operations: list[dict]):
     """
     operations is a list of dicts, each one of:
@@ -164,14 +182,8 @@ def edit_file(file_path, operations: list[dict]):
     lines, flags, ends_on_newline = _read_lines(path)
     occupied: set[int] = set()
 
-    required_keys = {
-        "create": ("lines",),
-        "insert_above": ("line_num", "insert_lines"),
-        "replace": ("line_num_or_range", "replace_with_lines"),
-        "delete": ("line_num_or_range",),
-        "replace_string": ("old_string", "new_string"),
-    }
-    operation_types = ", ".join(sorted(required_keys))
+    required_keys = OPERATION_REQUIRED_KEYS
+    operation_types = OPERATION_TYPES
 
     def _resolve_line_num_or_range(data) -> tuple[int, int]:
         ref = data["line_num_or_range"]
@@ -191,9 +203,25 @@ def edit_file(file_path, operations: list[dict]):
 
     def _parse_operation(operation) -> tuple[str, dict]:
         if not isinstance(operation, dict) or len(operation) != 1:
+            got = _short_repr(operation)
+            if (
+                isinstance(operation, dict)
+                and len(operation) != 1
+                and not any(key in required_keys for key in operation)
+            ):
+                # No operation type in sight: the usual slip is the payload
+                # written without its wrapper. Show the nesting; the echo is
+                # capped so a huge payload never floods the error.
+                raise ValueError(
+                    "Each edit operation wraps its payload under the"
+                    f" operation type ({operation_types}), e.g."
+                    ' {"replace_string": {"old_string": "...",'
+                    ' "new_string": "..."}};'
+                    f" got {got}"
+                )
             raise ValueError(
                 "Each edit operation must be an object with exactly one key"
-                f" ({operation_types}); got {operation!r}"
+                f" ({operation_types}); got {got}"
             )
         op_type, data = next(iter(operation.items()))
         if op_type not in required_keys:

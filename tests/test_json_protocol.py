@@ -34,6 +34,26 @@ def _smoke_structured(**kwargs) -> dict:
     return {"path": "/workspace/x.pdf", "name": "x.pdf", "is_dir": False}
 
 
+def _smoke_empty():
+    """Stand-in test tool that produces nothing and records no exit code."""
+    return ""
+
+
+def _smoke_empty_ansi_only():
+    """Stand-in tool whose output cleans to empty but records an exit code."""
+    from syna.state import set_last_exit_code
+
+    set_last_exit_code(3)
+    return "  \x1b[31m\x1b[0m  "
+
+
+def _smoke_window():
+    """Stand-in tool reporting the context window its worker thread sees."""
+    from syna.config import get_context_window_tokens
+
+    return str(get_context_window_tokens())
+
+
 def _parse(tool_calls: list | dict) -> tuple[ParseOutcome, list]:
     """Helper executing parse_and_execute_tools and collecting events."""
     events = []
@@ -199,6 +219,74 @@ def test_think_combined_with_action_runs_both():
     assert outcome.outputs[0]["output"] == "(thought recorded)"
     assert outcome.outputs[1]["name"] == "smoke_tool"
     assert outcome.outputs[1]["output"] == "ran: act"
+
+
+def test_empty_output_without_an_exit_code_stays_the_placeholder():
+    calls = [
+        {
+            "id": "call_e0",
+            "type": "function",
+            "function": {"name": "smoke_empty", "arguments": {}},
+        }
+    ]
+    outcome, _ = _parse(calls)
+    assert outcome.outputs[0]["output"] == "(no output)"
+    assert "exit_code" not in outcome.outputs[0]
+
+
+def test_empty_cleaned_output_names_the_exit_code():
+    """An exit-code-bearing tool whose output cleans to empty names the code.
+
+    The reader script covers a truly empty output file; this covers the
+    leftover case where the view is non-empty but cleans to nothing
+    (ANSI-only, whitespace-only), so the body text still carries the code.
+    """
+    calls = [
+        {
+            "id": "call_e1",
+            "type": "function",
+            "function": {"name": "smoke_empty_ansi_only", "arguments": {}},
+        }
+    ]
+    outcome, _ = _parse(calls)
+    assert outcome.outputs[0]["output"] == "(exit 3, no output)"
+    assert outcome.outputs[0]["exit_code"] == 3
+    assert outcome.outputs[0]["status"] == "error"
+
+
+def test_tool_worker_thread_sees_the_recorded_context_window():
+    """The window recorded on the turn thread reaches the tool worker.
+
+    The pod reader script reads the output-limit budget inside
+    execute_command, on the per-call worker thread; a thread-local
+    recording must be re-registered there or the budget falls back to
+    the assumed window for every pod command. A concurrent session's
+    turn must not leak its own model's window into this one.
+    """
+    import threading
+
+    from syna.config import set_context_window_tokens
+
+    TOOL_REGISTRY["smoke_window"] = _smoke_window
+    set_context_window_tokens(200_000)
+    try:
+        concurrent = threading.Thread(
+            target=set_context_window_tokens, args=(1_000_000,)
+        )
+        concurrent.start()
+        concurrent.join()
+        calls = [
+            {
+                "id": "call_w",
+                "type": "function",
+                "function": {"name": "smoke_window", "arguments": {}},
+            }
+        ]
+        outcome, _ = _parse(calls)
+        assert outcome.outputs[0]["output"] == "200000", outcome.outputs[0]
+    finally:
+        set_context_window_tokens(None)
+        TOOL_REGISTRY.pop("smoke_window", None)
 
 
 def test_batch_stops_after_raising_call_and_skips_rest():
@@ -509,6 +597,8 @@ def main():
     TOOL_REGISTRY["smoke_tool"] = _smoke_tool
     TOOL_REGISTRY["smoke_fail"] = _smoke_fail
     TOOL_REGISTRY["smoke_structured"] = _smoke_structured
+    TOOL_REGISTRY["smoke_empty"] = _smoke_empty
+    TOOL_REGISTRY["smoke_empty_ansi_only"] = _smoke_empty_ansi_only
     try:
         test_schema_generation()
         test_valid_single_call_dict_args()
@@ -518,6 +608,9 @@ def main():
         test_batch_sequential_calls_all_succeed()
         test_think_tool_call_produces_recorded_thought_and_signature()
         test_think_combined_with_action_runs_both()
+        test_empty_output_without_an_exit_code_stays_the_placeholder()
+        test_empty_cleaned_output_names_the_exit_code()
+        test_tool_worker_thread_sees_the_recorded_context_window()
         test_batch_stops_after_raising_call_and_skips_rest()
         test_batch_stops_after_unregistered_call()
         test_missing_tool_call_id_is_synthesized()
@@ -544,6 +637,8 @@ def main():
         TOOL_REGISTRY.pop("smoke_tool", None)
         TOOL_REGISTRY.pop("smoke_fail", None)
         TOOL_REGISTRY.pop("smoke_structured", None)
+        TOOL_REGISTRY.pop("smoke_empty", None)
+        TOOL_REGISTRY.pop("smoke_empty_ansi_only", None)
 
 
 if __name__ == "__main__":

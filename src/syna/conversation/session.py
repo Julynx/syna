@@ -23,6 +23,7 @@ from ..capabilities.verification import (
 )
 from ..config import (
     ALLEGRO_TIMEOUT_SCALE,
+    DEFAULT_CONTEXT_BUDGET_TOKENS,
     DEFAULT_MODEL,
     get_env,
     get_logger,
@@ -92,10 +93,6 @@ DEFAULT_REQUEST_DELAY_S = 2
 DEFAULT_ENABLE_COMPACTION = True
 DEFAULT_MAX_STEPS_PER_TURN = 100
 DEFAULT_STEP_WARNING_REMAINING = 20
-# Fallback for the compaction trigger when the model's real context window
-# is unknown (non-OpenRouter endpoints, models missing from the list, or a
-# failed lookup). Known windows resolve to 75% of their size instead.
-DEFAULT_CONTEXT_BUDGET_TOKENS = 250_000
 DEFAULT_ELIDE_KEEP_RECENT = 12
 DEFAULT_ELIDE_INTERVAL_MESSAGES = 30
 DEFAULT_ELIDE_EVERY_REQUESTS = 10

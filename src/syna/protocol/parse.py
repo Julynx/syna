@@ -46,11 +46,13 @@ from ..capabilities.verification import (
 )
 from ..capabilities.web_search import search_deadline_s
 from ..config import (
+    get_context_window_tokens,
     get_logger,
     load_max_cancel_wait_s,
     load_max_tool_calls_per_reply,
     load_output_limit_chars,
     load_tool_call_timeout_s,
+    set_context_window_tokens,
 )
 from ..interaction import (
     InteractionCancelled,
@@ -85,7 +87,7 @@ from ..state import (
     set_runtime_key,
     unregister_container,
 )
-from .output import bounded_output
+from .output import NO_OUTPUT_TEXT, bounded_output
 
 TIMEOUT_EXIT_CODES = COMMAND_TIMEOUT_EXIT_CODES
 TOOLS_PERSISTED_IN_POD = {"execute_command"}
@@ -384,6 +386,7 @@ def execute_tool_with_timeout(
     background_level = get_background_level()
     background_allegro = get_background_allegro()
     background_record = get_background_record()
+    context_window_tokens = get_context_window_tokens()
     finished = threading.Event()
     cancel_event = threading.Event()
     outcome: dict = {}
@@ -400,6 +403,7 @@ def execute_tool_with_timeout(
         set_background_level(background_level)
         set_background_allegro(background_allegro)
         set_background_record(background_record)
+        set_context_window_tokens(context_window_tokens)
         set_call_output_path(output_path)
         set_cancel_event(cancel_event)
         try:
@@ -414,6 +418,7 @@ def execute_tool_with_timeout(
             set_background_level(None)
             set_background_allegro(None)
             set_background_record(None)
+            set_context_window_tokens(None)
             pop_conversation_log_provider()
             pop_turn_cancel_event()
             unregister_responder()
@@ -1036,6 +1041,10 @@ def parse_and_execute_tools(
 
         failed_run = status in ("error", "timeout")
         model_output = bounded_output(str(output), output_limit, saved_to)
+        if model_output == NO_OUTPUT_TEXT and exit_code is not None:
+            # An empty result is more useful with its exit code in the
+            # body text the model reads, not only in the result tag.
+            model_output = f"(exit {exit_code}, no output)"
         if failed_run and echo_errors:
             print(f"  ! ({status}: {str(output)[:80]})")
 

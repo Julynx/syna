@@ -19,7 +19,7 @@ ANSI_ESCAPE_PATTERN = re.compile(
 )
 
 NO_OUTPUT_TEXT = "(no output)"
-LINE_MIDDLE_MARKER = "(... truncated ...)"
+LINE_MIDDLE_MARKER = "[... truncated ...]"
 # Every cut line keeps at least this many characters on each side of the
 # marker: a read_file excerpt must retain its line numbers and enough of
 # the line's start and end to stay usable for edit targeting and recall.
@@ -98,7 +98,8 @@ def head_and_tail(text: str, limit_chars: int, saved_to: str | None = None) -> s
     text fits; this preserves line structure. When that cannot fit, the
     middle of the whole text is cut to its beginning and end. Either way
     the pointer to the full output is attached when a `saved_to` path is
-    given.
+    given, and the result never exceeds `limit_chars` when the omission
+    marker itself fits inside the budget.
     """
     if limit_chars <= 0 or len(text) <= limit_chars:
         return text
@@ -106,10 +107,16 @@ def head_and_tail(text: str, limit_chars: int, saved_to: str | None = None) -> s
     within_lines = _elide_line_middles(text, limit_chars - len(pointer))
     if within_lines is not None:
         return within_lines + pointer
-    half = max(limit_chars // 2, 1)
-    omitted = len(text) - 2 * half
     location = f" in {saved_to}" if saved_to else ""
-    marker = f"\n[... {omitted} characters omitted{location} ...]\n"
+    half = max(limit_chars // 2, 1)
+    marker = ""
+    for _ in range(4):
+        omitted = len(text) - 2 * half
+        marker = f"\n[... {omitted} characters omitted{location} ...]\n"
+        over = 2 * half + len(marker) - limit_chars
+        if over <= 0:
+            break
+        half = max(half - (over + 1) // 2, 1)
     return text[:half] + marker + text[-half:]
 
 

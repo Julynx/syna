@@ -7,6 +7,7 @@ import importlib.metadata
 import ipaddress
 import json
 import logging
+import math
 import os
 import queue
 import re
@@ -2004,6 +2005,21 @@ async def save_settings(request: SettingsUpdateRequest):
             status_code=400,
             detail=f"Unknown or disallowed config keys: {', '.join(unknown_keys)}.",
         )
+    if "max_command_output_chars" in config_updates:
+        limit = config_updates["max_command_output_chars"]
+        if limit is not None and not (
+            isinstance(limit, (int, float))
+            and not isinstance(limit, bool)
+            and math.isfinite(limit)
+            and limit > 0
+        ):
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    "max_command_output_chars must be a positive number or"
+                    " null (auto: a fraction of the model's context window)."
+                ),
+            )
     if is_unleashed() and config_updates.get("checkpoints_enabled"):
         raise HTTPException(
             status_code=400,

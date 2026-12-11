@@ -28,6 +28,14 @@ def _expect_value_error(operations, fragment):
     assert path.read_text(encoding="utf-8") == SAMPLE
 
 
+def _value_error_message(operations) -> str:
+    try:
+        edit_file(_make_file(), operations)
+    except ValueError as exc:
+        return str(exc)
+    raise AssertionError(f"expected ValueError for {operations!r}")
+
+
 def test_valid_edit_still_applies():
     path = _make_file()
     edit_file(
@@ -78,6 +86,47 @@ def test_non_dict_operation_raises_clean_value_error():
 def test_multi_key_operation_raises_clean_value_error():
     _expect_value_error([{"replace": {}, "delete": {}}], "exactly one key")
     print("PASS multi-key operation raises clean ValueError")
+
+
+def test_flat_payload_error_shows_the_wrapping():
+    """The flat-payload slip gets the nesting example, not the generic text.
+
+    GLM-5.3-Flash produced `{"old_string": ..., "new_string": ...}` on 12
+    of 52 edit calls in one production session; the error must show the
+    correct shape, and only for this condition.
+    """
+    _expect_value_error(
+        [{"old_string": "a", "new_string": "b"}],
+        "wraps its payload under the operation type",
+    )
+    _expect_value_error(
+        [{"old_string": "a", "new_string": "b"}],
+        '"replace_string": {"old_string": "...", "new_string": "..."}',
+    )
+    print("PASS flat payload error shows the wrapping example")
+
+
+def test_flat_payload_error_is_the_only_example_bearing_case():
+    """Known-type keys and non-dicts keep the plain wording."""
+    _expect_value_error([{"replace": {}, "delete": {}}], "exactly one key")
+    _expect_value_error(
+        [{"replace": {}, "delete": {}}], "got {'replace': {}, 'delete': {}}"
+    )
+    _expect_value_error([["replace", {}]], "exactly one key")
+    assert "wraps its payload" not in _value_error_message([[42]])
+    print("PASS the example appears only for the flat-payload case")
+
+
+def test_flat_payload_error_echo_is_capped():
+    """A huge payload echo must not flood the error result."""
+    try:
+        edit_file(_make_file(), [{"new_string": "x" * 5000, "old_string": "y"}])
+    except ValueError as exc:
+        assert len(str(exc)) < 400, len(str(exc))
+        assert "x" * 200 not in str(exc)
+    else:
+        raise AssertionError("a flat payload must still be an error")
+    print("PASS flat payload error echo is capped")
 
 
 def test_missing_required_key_raises_clean_value_error():
@@ -338,6 +387,9 @@ def main():
     test_null_payload_raises_clean_value_error()
     test_non_dict_operation_raises_clean_value_error()
     test_multi_key_operation_raises_clean_value_error()
+    test_flat_payload_error_shows_the_wrapping()
+    test_flat_payload_error_is_the_only_example_bearing_case()
+    test_flat_payload_error_echo_is_capped()
     test_missing_required_key_raises_clean_value_error()
     test_unknown_operation_type_raises_clean_value_error()
     test_crlf_newline_style_is_preserved()

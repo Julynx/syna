@@ -296,7 +296,7 @@ def test_elide_keeps_head_and_tail_excerpt():
     assert body.count("m") < 600, (
         "only the line stubs keep m's; the 3000-char middle is gone"
     )
-    assert "(... truncated ...)" in body
+    assert "[... truncated ...]" in body
     assert len(unwrap_channel(message["content"])[1]) < len(
         _tool_results_message(
             1, "web_search", output, "/tool_outputs/0001_web_search.txt"

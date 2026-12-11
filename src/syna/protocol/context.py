@@ -360,9 +360,8 @@ def _elide_result_blocks(
         if keep_chars <= 0:
             excerpt = f"[{ELIDED_MARKER}; full text in {path}]"
         else:
-            excerpt = (
-                f"[{ELIDED_MARKER}; full text in {path}]\n"
-                + head_and_tail(output, keep_chars * 2)
+            excerpt = f"[{ELIDED_MARKER}; full text in {path}]\n" + head_and_tail(
+                output, keep_chars * 2
             )
         if len(excerpt) >= len(output):
             return match.group(0)

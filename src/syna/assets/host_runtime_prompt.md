@@ -9,7 +9,7 @@
 {{HOST_CHAIN_BULLET}}
 - Stdin is closed, so anything that waits for input fails. Use non-interactive forms and don't start editors, pagers, REPLs, or full-screen programs.
 - Commands time out after {{COMMAND_TIMEOUT}} seconds. For anything longer, use the `process` tool; you can do other work while it runs or wait for it to finish.
-- Output longer than {{OUTPUT_LIMIT}} characters is elided, long lines first; the full text is in its returned `saved_to` path.
+- Output longer than about {{OUTPUT_LIMIT}} characters (the limit scales with the model's context) is elided, long lines first; the full text is in its returned `saved_to` path.
 - In a pipeline, the reported exit code is the last command's; use the host shell's pipe-failure option when the failure point matters.
 - Use `python` on Windows and `python3` on POSIX systems. Install project dependencies in a virtual Python installation rather than changing system Python packages.
 - If nothing on the host can do what a task needs, install a well-regarded, actively maintained tool or library from an official source into the project's virtual Python installation. Install and use external tools responsibly (see 'Protecting the user').

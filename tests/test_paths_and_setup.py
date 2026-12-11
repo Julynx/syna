@@ -808,6 +808,20 @@ def test_config_migration_bumps_the_stale_output_limit():
         assert merged["max_command_output_chars"] == 12000, (
             "a user's explicit non-default limit is a choice, not a stale seed"
         )
+
+        # The seed's value in any numeric shape is the seed, not a choice:
+        # a hand-copied string or float must not pin the old fixed budget.
+        for stale_shape in ("40000", 40000.0):
+            stale = {
+                "config_version": 3,
+                "max_command_output_chars": stale_shape,
+            }
+            config_path.write_text(json.dumps(stale), encoding="utf-8")
+            config_module.load_config.cache_clear()
+            merged = config_module.load_config()
+            assert merged["max_command_output_chars"] is None, (
+                f"the stale seed as {stale_shape!r} must become auto"
+            )
     finally:
         if previous is None:
             os.environ.pop("SYNA_HOME", None)

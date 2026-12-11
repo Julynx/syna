@@ -121,6 +121,24 @@ def main():
     view = run_scripts("echo before; sleep 30; echo after", 124, timeout_s=3)
     assert "before" in view and "after" not in view, view
 
+    # A missing or non-numeric exit file means the runner died before
+    # recording a code: the view must not assert a specific exit code.
+    with tempfile.TemporaryDirectory(prefix="syna-exec-smoke-") as pod:
+        out_path = str(Path(pod, "0002_execute_command.txt")).replace("\\", "/")
+        exit_path = out_path + ".exit"
+        for exit_content in (None, "garbage"):
+            if exit_content is not None:
+                Path(exit_path).write_text(exit_content, encoding="utf-8")
+            view = subprocess.run(
+                [str(BASH), "-c", tools._reader_script(out_path, exit_path)],
+                check=False,
+                capture_output=True,
+                text=True,
+                timeout=60,
+            ).stdout
+            assert "exit code not recorded" in view, view
+            assert "SYNA_EXIT" not in view, view
+
     print("ALL EXECUTE_COMMAND SHELL SCRIPT TESTS PASSED")
 
 

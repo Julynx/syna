@@ -1342,13 +1342,13 @@ class BrowserSession:
             cut_at = self.max_chars
             dropped = len(text) - cut_at
             return (
-                text[:cut_at] + f"\n... [{dropped} more characters truncated; scroll,"
+                text[:cut_at] + f"\n[... {dropped} more characters truncated; scroll,"
                 " use viewport_only, or read(ref)]"
             )
         dropped = text[cut_at:].count("\n")
         return (
-            text[:cut_at]
-            + f"\n... [{dropped} more lines truncated; scroll, use viewport_only, or read(ref)]"
+            text[:cut_at] + f"\n[... {dropped} more lines truncated; scroll, use"
+            " viewport_only, or read(ref)]"
         )
 
     async def _scan_frames(self) -> list[str]:
@@ -1776,7 +1776,7 @@ class BrowserSession:
             else:
                 text = await el.evaluate(TABLE_AWARE_TEXT_JS)
         text = "\n".join(line.strip() for line in text.splitlines() if line.strip())
-        return text[:max_chars] + ("\n... [truncated]" if len(text) > max_chars else "")
+        return text[:max_chars] + ("\n[... truncated]" if len(text) > max_chars else "")
 
     async def screenshot_bytes(self) -> bytes:
         """PNG bytes of the current viewport for inspect_image inspection."""

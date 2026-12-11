@@ -448,7 +448,7 @@ def test_dump_tail_truncates_an_oversized_newest_message(monkeypatch):
     try:
         tail = _dump_messages_tail(dump)
         assert len(tail) == 100
-        assert tail.endswith(" ...[truncated]")
+        assert tail.endswith(" [... truncated]")
         assert "x" * 50 in tail
     finally:
         dump.unlink()
@@ -748,7 +748,7 @@ def test_message_caps_an_oversized_text():
     long_text = "x" * (subagents.STREAM_CAP_CHARS + 500)
     message_subagent("sa", long_text, registry=registry, container=FakeContainer())
     sent = record.session.queued[0]
-    marker = " ...[truncated]"
+    marker = " [... truncated]"
     assert len(sent["content"]) == subagents.STREAM_CAP_CHARS + len(marker)
     assert sent["content"].endswith(marker)
 

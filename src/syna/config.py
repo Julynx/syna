@@ -38,12 +38,16 @@ DEFAULT_MAX_TOOL_CALLS_PER_REPLY = 20
 # context window, so it scales with the model instead of being one fixed
 # size: 30% of a 200K-token window is a different cap than 30% of 1M.
 # Characters per token uses the latin ratio; CJK-heavy output simply gets
-# a larger effective token budget. When the model's real window is not
-# known (unknown model, pending or failed lookup, custom endpoint), the
-# largest context in common use is assumed so the cap stays generous.
+# a larger effective token budget.
 OUTPUT_LIMIT_WINDOW_FRACTION = 0.30
 OUTPUT_CHARS_PER_TOKEN = 4
-MAX_ASSUMED_CONTEXT_TOKENS = 1_000_000
+# Fallback for the model's real context window when it cannot be known
+# (non-OpenRouter endpoints, models missing from the list, a pending or
+# failed lookup): the session's compaction trigger resolves to 75% of
+# the real window when known, and to this many tokens otherwise. The
+# elision budget uses the same stand-in, so no cap floats free of the
+# configuration.
+DEFAULT_CONTEXT_BUDGET_TOKENS = 250_000
 
 # Timeout budgets for the browser-backed capabilities (web search and
 # the browser tool). Deliberately not subject to the Allegro
@@ -237,32 +241,76 @@ def load_auto_update_enabled() -> bool:
         return False
 
 
-_context_window_tokens: int | None = None
+# The recorded window is thread-local by design: concurrent sessions on
+# different threads (web sessions, subagents) may run different models,
+# and one turn's lookup must not define another turn's output budget.
+_context_window_state = threading.local()
 
 
 def set_context_window_tokens(tokens: int | None) -> None:
-    """Set the current model's context window, in tokens.
+    """Set the calling thread's model context window, in tokens.
 
-    Called by the session once per turn from the model-facts lookup. None
+    Called by the session once per turn on the turn thread from the
+    model-facts lookup, and re-registered onto each tool-call worker
+    thread so the reader scripts and parsers see the same window. None
     clears the override; the output-limit budget then assumes the largest
     context in common use instead of the real window.
     """
-    global _context_window_tokens
-    _context_window_tokens = tokens
+    _context_window_state.tokens = tokens
+
+
+def get_context_window_tokens() -> int | None:
+    """Return the calling thread's recorded context window, or None."""
+    return getattr(_context_window_state, "tokens", None)
+
+
+def _valid_output_limit(value: Any) -> int | None:
+    """The configured output limit as a positive int, or None when unusable.
+
+    Anything a hand edit or a rogue API client can put in the key — a
+    string, a boolean, zero, a negative — must not crash every tool
+    batch or silently mean "unbounded": an unusable value falls back to
+    the dynamic budget the same way a bogus `context_budget_tokens`
+    falls back to the default.
+    """
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    if isinstance(value, float) and not math.isfinite(value):
+        return None
+    limit = int(value)
+    return limit if limit > 0 else None
+
+
+def _fallback_window_tokens() -> int:
+    """The context tokens assumed when the model's real window is unknown.
+
+    The configured `context_budget_tokens` plays the context's role —
+    the same fallback the session budget uses — so the elision cap stays
+    tied to the configuration instead of assuming some large window.
+    """
+    configured = load_config().get("context_budget_tokens")
+    if (
+        isinstance(configured, int)
+        and not isinstance(configured, bool)
+        and configured > 0
+    ):
+        return configured
+    return DEFAULT_CONTEXT_BUDGET_TOKENS
 
 
 def load_output_limit_chars() -> int:
     """Return the character limit at which tool output is elided.
 
-    An explicit `max_command_output_chars` wins. Otherwise the limit is
-    30% of the model's context window expressed in characters, so it
-    scales with the model; when the window is unknown the largest context
-    in common use is assumed.
+    A single tool message may occupy at most 30% of the model's context:
+    an explicit `max_command_output_chars` wins, otherwise the limit is
+    30% of the context window expressed in characters (4 per token, the
+    latin estimate the estimator standardizes on), and when the window
+    is unknown the configured `context_budget_tokens` stands in for it.
     """
-    configured = load_config().get("max_command_output_chars")
+    configured = _valid_output_limit(load_config().get("max_command_output_chars"))
     if configured is not None:
-        return int(configured)
-    window = _context_window_tokens or MAX_ASSUMED_CONTEXT_TOKENS
+        return configured
+    window = get_context_window_tokens() or _fallback_window_tokens()
     return int(window * OUTPUT_LIMIT_WINDOW_FRACTION * OUTPUT_CHARS_PER_TOKEN)
 
 
@@ -298,6 +346,21 @@ def load_config() -> dict[str, Any]:
 # seeds never migrate; existing files get the stamp the first time the
 # migration runs.
 CONFIG_VERSION = 4
+
+
+def _is_stale_output_limit_seed(value: Any) -> bool:
+    """Whether a value is the old seeded default in any numeric shape.
+
+    The seed ships as the number 40000, but a hand edit can carry the
+    same value as a string or a float; all of them are the stale seed,
+    not a deliberate choice, and must not pin the old fixed budget.
+    """
+    if isinstance(value, bool):
+        return False
+    try:
+        return int(value) == 40000
+    except (TypeError, ValueError):
+        return False
 
 
 def _migrate_config(
@@ -339,8 +402,8 @@ def _migrate_config(
     stale_ttl = version < 2 and user_config.get("anthropic_cache_ttl") == "5m"
     retired_min_chars = version < 2 and "elide_min_chars" in user_config
     stale_timeout = version < 3 and user_config.get("timeout_ms") == 120000
-    stale_output_limit = (
-        version < 4 and user_config.get("max_command_output_chars") == 40000
+    stale_output_limit = version < 4 and _is_stale_output_limit_seed(
+        user_config.get("max_command_output_chars")
     )
     updated = dict(user_config)
     updated["config_version"] = CONFIG_VERSION

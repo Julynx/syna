@@ -213,7 +213,7 @@ from the canonical constants in `config.py`.
 | ----------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `timeout_ms`                        | Model request timeout (default 200000).                                                                                                                                                                                                                                       |
 | `retry`                             | Backoff strategy for model requests.                                                                                                                                                                                                                                          |
-| `max_command_output_chars`          | Elision budget for tool output: an explicit number wins; otherwise 30% of the model's context window in characters (largest common context assumed while the window is unknown), so the budget scales with the model. Characters for host-side tool results and bytes for `execute_command`. The full output remains available at the `saved_to` path. |
+| `max_command_output_chars`          | Elision budget for tool output: an explicit number wins; otherwise 30% of the model's context window in characters (4 per token), so one message never occupies more than 30% of the context. While the window is unknown, the configured `context_budget_tokens` (default 250000) stands in for it. The resolved window is recorded per turn thread, so concurrent sessions never share one budget. Characters for host-side tool results and bytes for `execute_command`. The full output remains available at the `saved_to` path. |
 | `tool_call_timeout_s`               | Per-tool-call deadline (default 60). At the deadline the harness asks the call to stop through its cancel event and waits `max_cancel_wait_s` for it to exit; a call that ignores the stop is detached with a hung-call notice. See `parse.py`.                                                                                                |
 | `max_tool_calls_per_reply`          | Per-reply tool-call cap (default 20, mirrored to the model in the system prompt's batching rule). A reply over the cap executes nothing: the kept calls are skipped with a corrective notice and the excess calls are dropped from history, so one degenerate reply cannot flood the context with result junk. See `parse.py` and `session.py`. |
 | `web_search_timeout_s`              | Budget for one web search's engine chain (default 60, not Allegro-scaled). Enforced cooperatively: each navigation's timeout is capped by what remains of the budget, so expiry stops the chain within that navigation.                                                                                                                       |
@@ -686,11 +686,19 @@ progress update — without that, every line of PowerShell output collapsed
 to an empty result), `head_and_tail` (line-aware elision within a character
 budget: the middle of the longest lines is cut first, each cut line keeping
 at least `MIN_LINE_STUB_CHARS` characters on each side of the
-`(... truncated ...)` marker, so line count and numbering survive; when
+`[... truncated ...]` marker, so line count and numbering survive; when
 trimming every line still cannot fit, the excerpt falls back to cutting the
-middle of the whole text, with the `saved_to` pointer attached in either
+middle of the whole text, with the omission marker counted against the
+budget and the `saved_to` pointer attached in either
 case), and `bounded_output` (cleaning plus elision plus an explicit
-`(no output)` placeholder for empty results).
+`(no output)` placeholder for empty results). Harness annotation markers
+follow one grammar across the codebase: square brackets, ellipsis dots
+inside the brackets for an omission inside preserved text
+(`[... truncated ...]`, `[... N characters omitted ...]`, `[... N bytes
+omitted ...]`), no dots for a whole-item replacement header or pointer
+line (`[output elided; full text in <path>]`, `[image elided; ...]`,
+`[full text in <path>]`), and the pointer phrase `full text in <path>`
+everywhere.
 
 ### `src/syna/protocol/context.py`
 
@@ -845,7 +853,8 @@ output_path)`: runs the tool in a daemon worker thread, propagating the
   pod. When no container can be used (unit tests, persistence errors) the
   output is still delivered; only the `saved_to` attribute is dropped.
 - Output shown to the model is cleaned (ANSI stripped, progress lines
-  collapsed, empty -> `(no output)`) and elided line-aware at
+  collapsed, empty -> `(no output)`, or `(exit N, no output)` when the
+  tool recorded an exit code) and elided line-aware at
   `max_command_output_chars`.
 - `parse_and_execute_tools(tool_calls, on_tool_event, echo_errors,
 tool_timeout_s)`: validates arguments against declared signatures; emits
@@ -1354,8 +1363,10 @@ and hang the harness); a per-command environment adds non-interactive
 conveniences (`DEBIAN_FRONTEND=noninteractive`, pagers to `cat`,
 `GIT_TERMINAL_PROMPT=0`, ...) that the model can override inline. A second
 exec reads a bounded view of the output file (byte head-and-tail at
-`max_command_output_chars`) together with the recorded exit code;
-exit codes 124/137 (timeout killed) map to status `timeout`, other non-zero
+`max_command_output_chars`) together with the recorded exit code; a
+missing or non-numeric exit file reports "exit code not recorded"
+instead of asserting a code, and the result tag carries no `exit_code`.
+Exit codes 124/137 (timeout killed) map to status `timeout`, other non-zero
 codes to status `error`. A timeout-killed call additionally carries an
 explicit `TIMEOUT:` notice on the result text stating exactly what happened
 (killed at the limit, with the exit code; 137 hedged between the timeout's
@@ -2623,6 +2634,12 @@ All suites are plain scripts runnable with the project venv
   head-and-tail rendering, plus `/tool_outputs/` persistence using a fake
   container (host tools persisted; pod-native `execute_command` not;
   failures degrade gracefully without `saved_to`).
+- `tests/test_e2e_real_pod.py`: end-to-end against a real container engine
+  pod, driven through `parse_and_execute_tools`: empty command output naming
+  its exit code, the recorded context window reaching the tool worker thread
+  (the pod reader budget), line-aware elision of a `read_file` result with
+  the full text persisted, and a lone `think` call. Skips cleanly when no
+  engine is reachable.
 - `tests/test_execute_command_scripts.py`: runs the exact pod-side
   runner/reader shell scripts generated by `execute_command` through a local
   real bash (Git Bash on Windows): exit-code capture, `(no output)`,

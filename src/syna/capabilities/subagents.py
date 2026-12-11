@@ -686,7 +686,7 @@ def _dump_messages_tail(dump_host_path: Path) -> str | None:
     for message in reversed(messages):
         piece = json.dumps(message, ensure_ascii=False)
         if not pieces:
-            marker = " ...[truncated]"
+            marker = " [... truncated]"
             if len(piece) > budget:
                 piece = piece[: max(budget - len(marker), 0)] + marker
         elif used + len(piece) > budget:
@@ -893,7 +893,7 @@ def message_subagent(
             {
                 "kind": "message",
                 "id": uuid.uuid4().hex,
-                "content": _cap(message, STREAM_CAP_CHARS, " ...[truncated]"),
+                "content": _cap(message, STREAM_CAP_CHARS, " [... truncated]"),
             }
         )
     runtime = time.time() - record.started

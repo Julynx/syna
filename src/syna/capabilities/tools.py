@@ -204,7 +204,7 @@ def _command_timeout_notice(exit_code: int, timeout_s: int) -> str:
 
 def think(thought: str):
     """
-    Record reasoning that must remain visible later in the task, such as a plan, a surprising conclusion, or an evidence check. This is not a message to the user. Call it alone in its own turn; the thinking is delivered when the turn ends.
+    Record reasoning that must remain visible later in the task, such as a plan, a surprising conclusion, or an evidence check. This is not a message to the user. Call it alone, not batched with other tool calls.
 
     `thought` is plain prose. Tool calls written inside it do not execute.
 
@@ -299,25 +299,39 @@ def _effective_command_timeout() -> int:
 
 
 def _reader_script(output_path: str, exit_path: str) -> str:
-    """Build the pod-side script returning a bounded view of the output file."""
+    """Build the pod-side script returning a bounded view of the output file.
+
+    The exit code is only reported when the exit file holds digits; a
+    missing or unreadable file means the runner died before recording
+    one, and claiming a specific code (the old 137 fallback) would be a
+    guess dressed as a fact. The exit marker is likewise omitted so the
+    harness records no exit code instead of a wrong one.
+    """
     quoted_output = shlex.quote(output_path)
     quoted_exit = shlex.quote(exit_path)
     return (
-        f"code=$(cat {quoted_exit} 2>/dev/null || echo 137)\n"
+        f"code=$(cat {quoted_exit} 2>/dev/null)\n"
+        'case "$code" in ""|*[!0-9]*) code="" ;; esac\n'
         f"size=$(wc -c < {quoted_output} 2>/dev/null || echo 0)\n"
         f"limit={load_output_limit_chars()}\n"
         'if [ "$size" -eq 0 ]; then\n'
-        '  printf "(exit %s, no output)" "$code"\n'
+        '  if [ -n "$code" ]; then\n'
+        '    printf "(exit %s, no output)" "$code"\n'
+        "  else\n"
+        '    printf "(no output; exit code not recorded)"\n'
+        "  fi\n"
         'elif [ "$size" -le "$limit" ]; then\n'
         f"  cat {quoted_output}\n"
         "else\n"
         f"  head -c $((limit / 2)) {quoted_output}\n"
-        "  printf '\\n[... %s bytes omitted; full output in %s ...]\\n'"
+        "  printf '\\n[... %s bytes omitted; full text in %s ...]\\n'"
         f' "$((size - limit))" {quoted_output}\n'
         f"  tail -c $((limit / 2)) {quoted_output}\n"
         "fi\n"
         f"rm -f {quoted_exit}\n"
-        'printf "\\n<<<SYNA_EXIT=%s>>>\\n" "$code"'
+        'if [ -n "$code" ]; then\n'
+        '  printf "\\n<<<SYNA_EXIT=%s>>>\\n" "$code"\n'
+        "fi"
     )
 
 
@@ -503,7 +517,7 @@ def edit_file(file_path: str, operations: list[dict]):
     Edit a text file by inclusive line number or range, or by exact string replacement. Prefer this to `sed` or whole-file rewrites; use exact replacement for small edits.
 
     - `file_path` (string, required): Absolute path in the pod.
-    - `operations` (list, required): One or more of:
+    - `operations` (list, required): One or more operations; each wraps its payload under its type, e.g. {"replace_string": {"old_string": "...", "new_string": "..."}}:
       - `{"create": {"lines": ["...", "..."]}}`: creates the file.
       - `{"insert_above": {"line_num": 3, "insert_lines": ["...", "..."]}}`
       - `{"replace": {"line_num_or_range": [45, 47], "replace_with_lines": ["...", "..."]}}`

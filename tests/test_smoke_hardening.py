@@ -206,6 +206,56 @@ def test_settings_save_rejects_unknown_config_keys():
     print("PASS save_settings refuses unknown config keys")
 
 
+def test_settings_save_validates_the_output_limit():
+    """The API is open to more than the modal: junk must not reach disk.
+
+    A non-numeric output limit persisted today crashes every tool batch
+    tomorrow (int() on the value inside the parser); zero or negative
+    silently means "unbounded". The save rejects all of them, and a
+    valid number or null (auto) goes through.
+    """
+    import asyncio
+
+    from syna import config, server
+
+    captured = {}
+    original_save = config.save_config
+    config.save_config = lambda updates: captured.update(config=updates)
+    try:
+        for bad in ("banana", "12000", True, 0, -5):
+            request = server.SettingsUpdateRequest(
+                env={}, config={"max_command_output_chars": bad}
+            )
+            try:
+                asyncio.run(server.save_settings(request))
+            except server.HTTPException as exc:
+                assert exc.status_code == 400, f"{bad!r} must be rejected"
+            else:
+                raise AssertionError(f"{bad!r} was accepted")
+        for bad_float in (float("nan"), float("inf"), float("-inf")):
+            request = server.SettingsUpdateRequest(
+                env={}, config={"max_command_output_chars": bad_float}
+            )
+            try:
+                asyncio.run(server.save_settings(request))
+            except server.HTTPException as exc:
+                assert exc.status_code == 400, f"{bad_float!r} must be rejected"
+            else:
+                raise AssertionError(f"{bad_float!r} was accepted")
+        assert not captured, "a rejected settings save must not write anything"
+
+        for good in (12000, None):
+            request = server.SettingsUpdateRequest(
+                env={}, config={"max_command_output_chars": good}
+            )
+            result = asyncio.run(server.save_settings(request))
+            assert result == {"status": "ok", "restarting": True}, good
+            assert captured["config"]["max_command_output_chars"] == good, good
+    finally:
+        config.save_config = original_save
+    print("PASS save_settings validates the output limit")
+
+
 def test_settings_save_treats_the_masked_key_as_keep_existing():
     import asyncio
 
@@ -510,6 +560,7 @@ def main():
             test_wizard_rejects_an_ellipsis_value_that_is_not_the_mask,
             test_wizard_save_still_requires_a_key_when_none_stored,
             test_settings_save_rejects_unknown_config_keys,
+            test_settings_save_validates_the_output_limit,
             test_settings_save_treats_the_masked_key_as_keep_existing,
             test_unleashed_upload_refuses_dest_outside_the_workspace,
             test_upload_size_cap,

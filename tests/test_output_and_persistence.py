@@ -58,7 +58,7 @@ def test_head_and_tail_keeps_both_ends():
     text = "A" * 500 + "MIDDLE" + "B" * 500
     cut = head_and_tail(text, 200, "/tool_outputs/a.txt")
     assert cut.startswith("A" * 50), "the head survives"
-    assert "(... truncated ...)" in cut
+    assert "[... truncated ...]" in cut
     first_line = cut.split("\n")[0]
     assert first_line.endswith("B" * 50), "the tail survives"
     assert "MIDDLE" not in cut
@@ -81,17 +81,25 @@ def test_head_and_tail_preserves_line_structure():
     assert len(cut_lines) == 10, "line count must survive"
     for number, line in enumerate(cut_lines, start=1):
         assert line.startswith(f"{number:4d}  "), "line start and number survive"
-        assert "(... truncated ...)" in line, "the middle is marked"
+        assert "[... truncated ...]" in line, "the middle is marked"
     assert len(cut) <= 700
 
 
 def test_head_and_tail_falls_back_when_lines_cannot_fit():
-    """Many short lines leave nothing to trim: cut the middle of the text."""
+    """Many short lines leave nothing to trim: cut the middle of the text.
+
+    The fallback must honor the budget too, omission marker included.
+    """
     text = "\n".join("ab" for _ in range(1000))
     cut = head_and_tail(text, 200, None)
     assert "characters omitted" in cut
     assert cut.startswith("ab\nab")
     assert cut.endswith("\nab\nab")
+    assert len(cut) <= 200
+
+    located = head_and_tail(text, 200, "/tool_outputs/c.txt")
+    assert "characters omitted in /tool_outputs/c.txt" in located
+    assert len(located) <= 200
 
 
 def test_head_and_tail_pointer_counts_toward_the_budget():
@@ -120,20 +128,78 @@ def test_output_limit_scales_with_the_context_window():
 
     The session sets the window each turn; when it is unknown, the
     largest context in common use is assumed. The session global is
-    restored so other tests see the fallback.
+    restored so other tests see the fallback. The config is stubbed so
+    a developer's local `max_command_output_chars` cannot skew the run.
     """
+    import syna.config as config_module
     from syna.config import load_output_limit_chars, set_context_window_tokens
 
+    original = config_module.load_config
+    config_module.load_config = lambda: {"max_command_output_chars": None}
     set_context_window_tokens(None)
     try:
-        assert load_output_limit_chars() == 1_200_000, (
-            "an unknown window assumes the largest context in common use"
+        assert load_output_limit_chars() == 300_000, (
+            "an unknown window falls back to the configured context budget"
         )
         set_context_window_tokens(200_000)
         assert load_output_limit_chars() == 240_000
         set_context_window_tokens(1_000_000)
         assert load_output_limit_chars() == 1_200_000
+        # The fallback honors a configured context_budget_tokens, and a
+        # bogus one falls back to the default like the budget itself.
+        set_context_window_tokens(None)
+        config_module.load_config = lambda: {
+            "max_command_output_chars": None,
+            "context_budget_tokens": 400_000,
+        }
+        assert load_output_limit_chars() == 480_000
+        config_module.load_config = lambda: {
+            "max_command_output_chars": None,
+            "context_budget_tokens": "banana",
+        }
+        assert load_output_limit_chars() == 300_000
     finally:
+        config_module.load_config = original
+        set_context_window_tokens(None)
+
+
+def test_invalid_configured_output_limit_falls_back_to_dynamic():
+    """A hostile hand edit must not crash every tool batch or go unbounded.
+
+    A string, a boolean, zero, or a negative is an unusable limit: the
+    dynamic budget applies instead, the way a bogus
+    `context_budget_tokens` falls back to its default. Numeric strings
+    are rejected too: the settings modal and API send numbers or null,
+    so a string in the file is a hand edit gone wrong, not a choice.
+    """
+    import syna.config as config_module
+    from syna.config import load_output_limit_chars, set_context_window_tokens
+
+    original = config_module.load_config
+    config_module.load_config = lambda: {"max_command_output_chars": None}
+    set_context_window_tokens(200_000)
+    try:
+        assert load_output_limit_chars() == 240_000, "the dynamic baseline"
+        for bad in ("banana", "12000", True, False, 0, -5):
+            config_module.load_config = lambda bad=bad: {
+                "max_command_output_chars": bad
+            }
+            assert load_output_limit_chars() == 240_000, f"{bad!r} must fall back"
+        # NaN and Infinity parse out of a hand-edited JSON file (Python's
+        # json accepts the literals); int() on either raises, so both must
+        # fall back exactly like the other unusable shapes.
+        for bad_literal in ("NaN", "Infinity", "-Infinity"):
+            config_module.load_config = lambda bad_literal=bad_literal: json.loads(
+                '{"max_command_output_chars": ' + bad_literal + "}"
+            )
+            assert load_output_limit_chars() == 240_000, f"{bad_literal} must fall back"
+        for good, expected in ((12_000, 12_000), (40000.0, 40_000)):
+            config_module.load_config = lambda good=good: {
+                "max_command_output_chars": good
+            }
+            assert load_output_limit_chars() == expected, f"{good!r} must win"
+    finally:
+        config_module.load_config = original
         set_context_window_tokens(None)
 
 
@@ -253,6 +319,7 @@ def main():
     test_head_and_tail_falls_back_when_lines_cannot_fit()
     test_head_and_tail_pointer_counts_toward_the_budget()
     test_output_limit_scales_with_the_context_window()
+    test_invalid_configured_output_limit_falls_back_to_dynamic()
     test_persistence_saves_host_tool_output_to_pod()
     test_persistence_skipped_for_pod_native_tools()
     test_persistence_failure_keeps_output_and_drops_saved_to()
