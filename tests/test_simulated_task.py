@@ -216,9 +216,9 @@ def main():
         assert 'status="skipped"' in third_body
         assert "never runs" not in third_body
 
-        # 3. The lone think call produced a tool result with '(noted)'
+        # 3. The lone think call produced a tool result with '(thought recorded)'
         fourth_body = unwrap_channel(tool_msgs[3]["content"])[1]
-        assert "(noted)" in fourth_body
+        assert "(thought recorded)" in fourth_body
 
         # 4. Old outputs with saved_to were elided
         elided_count = sum(

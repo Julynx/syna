@@ -204,11 +204,13 @@ def _command_timeout_notice(exit_code: int, timeout_s: int) -> str:
 
 def think(thought: str):
     """
-    Record reasoning that must remain visible later in the task, such as a plan, a surprising conclusion, or an evidence check. This is not a message to the user. Call it alongside other tools when useful; a `think`-only turn is valid but costs an extra round-trip.
+    Record reasoning that must remain visible later in the task, such as a plan, a surprising conclusion, or an evidence check. This is not a message to the user. Call it alone in its own turn; the thinking is delivered when the turn ends.
+
+    `thought` is plain prose. Tool calls written inside it do not execute.
 
     - `thought` (string, required): The note to record.
     """
-    return "(noted)"
+    return "(thought recorded)"
 
 
 def execute_command(command: str, arguments: list[str] | None = None):
@@ -285,7 +287,7 @@ def _execute_host_command(command: str, arguments: list[str] | None) -> str:
     set_last_exit_code(result.returncode)
     if result.returncode in COMMAND_TIMEOUT_EXIT_CODES:
         output += _command_timeout_notice(result.returncode, timeout_s)
-    return output or "(no output)"
+    return output or f"(exit {result.returncode}, no output)"
 
 
 def _effective_command_timeout() -> int:
@@ -305,7 +307,7 @@ def _reader_script(output_path: str, exit_path: str) -> str:
         f"size=$(wc -c < {quoted_output} 2>/dev/null || echo 0)\n"
         f"limit={load_output_limit_chars()}\n"
         'if [ "$size" -eq 0 ]; then\n'
-        "  printf '(no output)'\n"
+        '  printf "(exit %s, no output)" "$code"\n'
         'elif [ "$size" -le "$limit" ]; then\n'
         f"  cat {quoted_output}\n"
         "else\n"
@@ -473,7 +475,7 @@ def _copy_from_pod(container, pod_path: str, host_dir: Path) -> str | None:
 
 def read_file(file_path: str, start: int = 1, limit: int = 200):
     """
-    Read a text file with its real line numbers; use them with `edit_file`. Prefer this tool to `cat`.
+    Read a text file with its real line numbers; use them with `edit_file`. Prefer this tool to `cat`. Long outputs may be truncated; if you need information from the truncated section and the result carries a `saved_to` path, inspect it with `grep -n` or read it with a `start` value and a smaller `limit` to avoid truncation.
 
     - `file_path` (string, required): Absolute path in the pod.
     - `start` (integer, optional): First line to read, counting from 1; default 1.

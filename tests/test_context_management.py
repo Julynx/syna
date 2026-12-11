@@ -270,6 +270,12 @@ def test_elide_horizon_zero_disables_the_suffix_rule():
 
 
 def test_elide_keeps_head_and_tail_excerpt():
+    """A numbered-output excerpt keeps every line and its numbering.
+
+    The pointer carries the path; the excerpt keeps the line count and
+    every line's start and end, so a narrower re-read targets the same
+    lines.
+    """
     output = "HEAD-LINE\n" + "m" * 3000 + "\nTAIL-LINE"
     message = _tool_results_message(
         1, "web_search", output, "/tool_outputs/0001_web_search.txt"
@@ -286,12 +292,16 @@ def test_elide_keeps_head_and_tail_excerpt():
     _, body = unwrap_channel(message["content"])
     assert "HEAD-LINE" in body, "head stays so the model recalls the shape"
     assert "TAIL-LINE" in body, "tail stays: command conclusions sit there"
-    assert "first and last 200 chars kept" in body
-    assert "full text in /tool_outputs/0001_web_search.txt" in body
+    assert "[output elided; full text in /tool_outputs/0001_web_search.txt]" in body
     assert body.count("m") < 600, (
-        "only the head and tail excerpts keep m's; the 3000-char middle is gone"
+        "only the line stubs keep m's; the 3000-char middle is gone"
     )
-    assert "[...]" in body
+    assert "(... truncated ...)" in body
+    assert len(unwrap_channel(message["content"])[1]) < len(
+        _tool_results_message(
+            1, "web_search", output, "/tool_outputs/0001_web_search.txt"
+        )["content"]
+    )
 
 
 def test_elide_excerpt_never_grows_a_result():
@@ -676,8 +686,9 @@ def test_session_elides_old_outputs_under_token_budget():
     assert len(tool_messages) == 1
     _, body = unwrap_channel(tool_messages[0]["content"])
     assert "output elided" in body
-    assert "first and last 200 chars kept" in body, "excerpt survives the budget path"
-    assert "full text in /tool_outputs/" in body
+    assert "[output elided; full text in /tool_outputs/" in body, (
+        "excerpt survives the budget path"
+    )
     assert body.count("x") < 400, "the middle of the output must be gone"
     assert body.rstrip().endswith("</result>")
 

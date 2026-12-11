@@ -160,7 +160,7 @@ def test_batch_sequential_calls_all_succeed():
     assert outcome.outputs[1]["output"] == "ran: second"
 
 
-def test_think_tool_call_produces_noted_and_signature():
+def test_think_tool_call_produces_recorded_thought_and_signature():
     calls = [
         {
             "id": "call_th",
@@ -174,7 +174,7 @@ def test_think_tool_call_produces_noted_and_signature():
     outcome, _ = _parse(calls)
     assert len(outcome.outputs) == 1
     assert outcome.outputs[0]["tool_call_id"] == "call_th"
-    assert outcome.outputs[0]["output"] == "(noted)"
+    assert outcome.outputs[0]["output"] == "(thought recorded)"
     assert outcome.outputs[0]["status"] == "ok"
     assert len(outcome.think_signatures) == 1
     assert "investigating error" in outcome.think_signatures[0]
@@ -196,7 +196,7 @@ def test_think_combined_with_action_runs_both():
     outcome, _ = _parse(calls)
     assert len(outcome.outputs) == 2
     assert outcome.outputs[0]["name"] == "think"
-    assert outcome.outputs[0]["output"] == "(noted)"
+    assert outcome.outputs[0]["output"] == "(thought recorded)"
     assert outcome.outputs[1]["name"] == "smoke_tool"
     assert outcome.outputs[1]["output"] == "ran: act"
 
@@ -516,7 +516,7 @@ def main():
         test_valid_single_call_unicode()
         test_valid_single_call_large()
         test_batch_sequential_calls_all_succeed()
-        test_think_tool_call_produces_noted_and_signature()
+        test_think_tool_call_produces_recorded_thought_and_signature()
         test_think_combined_with_action_runs_both()
         test_batch_stops_after_raising_call_and_skips_rest()
         test_batch_stops_after_unregistered_call()

@@ -43,6 +43,7 @@ from ..config import (
     normalize_base_url,
     read_asset_text,
     scale_seconds,
+    set_context_window_tokens,
     set_timeout_scale,
 )
 from ..paths import get_data_home
@@ -1647,6 +1648,7 @@ class AgentSession:
         """
         set_timeout_scale(ALLEGRO_TIMEOUT_SCALE if self.allegro else None)
         set_background_allegro(self.allegro)
+        set_context_window_tokens(resolved_context_window_for(self.model))
         previous_runtime_key = get_runtime_key()
         set_runtime_key(self.runtime_key)
         try:
@@ -1959,9 +1961,10 @@ class AgentSession:
         token budget, and whenever the budget is exceeded regardless of
         count. To keep the provider prompt cache warm, the rewrite itself is
         batched: outside the budget-exceeded path it only runs every
-        `elide_every_requests` requests. An elided output keeps its first
-        and last `elide_keep_chars` characters around the pointer, so the
-        model recalls the shape of old results without re-reading them.
+        `elide_every_requests` requests. An elided output keeps a
+        line-aware excerpt of at most `2 * elide_keep_chars` characters
+        beside the pointer, so the model recalls the shape of old results
+        without re-reading them.
         A rewrite only happens when it removes at least
         `elide_min_savings_tokens` tokens and repays its cache re-bill
         within the elision cadence horizon (`ELISION_SAVINGS_HORIZON`:

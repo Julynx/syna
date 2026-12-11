@@ -1901,7 +1901,7 @@ def get_settings():
         "tool_call_timeout_s": 60,
         "pod_memory_mb": 8192,
         "context_budget_tokens": DEFAULT_CONTEXT_BUDGET_TOKENS,
-        "max_command_output_chars": 40000,
+        "max_command_output_chars": None,
         "voice_enabled": DEFAULT_VOICE_ENABLED,
         "continuous_conversation": DEFAULT_CONTINUOUS_CONVERSATION,
         "image_generation_enabled": DEFAULT_IMAGE_GENERATION_ENABLED,

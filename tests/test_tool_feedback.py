@@ -974,7 +974,7 @@ def test_session_lone_think_is_accepted_and_persists():
     assert len(session.client.requests) == 3
     tool_messages = [m for m in session.messages if m["role"] == "tool"]
     assert len(tool_messages) == 2
-    assert "(noted)" in tool_messages[0]["content"]
+    assert "(thought recorded)" in tool_messages[0]["content"]
     print("PASS lone think tool call produces tool result and turn continues")
 
 

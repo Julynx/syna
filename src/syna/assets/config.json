@@ -1,5 +1,5 @@
 {
-  "config_version": 3,
+  "config_version": 4,
   "timeout_ms": 200000,
   "retry": {
     "strategy": "backoff",
@@ -9,7 +9,7 @@
     "max_elapsed_time_ms": 30000,
     "retry_connection_errors": false
   },
-  "max_command_output_chars": 40000,
+  "max_command_output_chars": null,
   "max_output_tokens": 16384,
   "tool_call_timeout_s": 60,
   "max_tool_calls_per_reply": 20,

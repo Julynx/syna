@@ -33,7 +33,17 @@ DEFAULT_REQUEST_TIMEOUT_MS = 200000
 # Legitimate batches are small; a reply past the cap is almost always a
 # degeneration loop, and a full one burns the whole output budget.
 DEFAULT_MAX_TOOL_CALLS_PER_REPLY = 20
-DEFAULT_OUTPUT_LIMIT_CHARS = 40000
+# Tool-output elision budget. Without an explicit
+# `max_command_output_chars`, the budget is a fraction of the model's
+# context window, so it scales with the model instead of being one fixed
+# size: 30% of a 200K-token window is a different cap than 30% of 1M.
+# Characters per token uses the latin ratio; CJK-heavy output simply gets
+# a larger effective token budget. When the model's real window is not
+# known (unknown model, pending or failed lookup, custom endpoint), the
+# largest context in common use is assumed so the cap stays generous.
+OUTPUT_LIMIT_WINDOW_FRACTION = 0.30
+OUTPUT_CHARS_PER_TOKEN = 4
+MAX_ASSUMED_CONTEXT_TOKENS = 1_000_000
 
 # Timeout budgets for the browser-backed capabilities (web search and
 # the browser tool). Deliberately not subject to the Allegro
@@ -227,9 +237,33 @@ def load_auto_update_enabled() -> bool:
         return False
 
 
+_context_window_tokens: int | None = None
+
+
+def set_context_window_tokens(tokens: int | None) -> None:
+    """Set the current model's context window, in tokens.
+
+    Called by the session once per turn from the model-facts lookup. None
+    clears the override; the output-limit budget then assumes the largest
+    context in common use instead of the real window.
+    """
+    global _context_window_tokens
+    _context_window_tokens = tokens
+
+
 def load_output_limit_chars() -> int:
-    """Return the character limit at which tool output is cut to head and tail."""
-    return load_config().get("max_command_output_chars", DEFAULT_OUTPUT_LIMIT_CHARS)
+    """Return the character limit at which tool output is elided.
+
+    An explicit `max_command_output_chars` wins. Otherwise the limit is
+    30% of the model's context window expressed in characters, so it
+    scales with the model; when the window is unknown the largest context
+    in common use is assumed.
+    """
+    configured = load_config().get("max_command_output_chars")
+    if configured is not None:
+        return int(configured)
+    window = _context_window_tokens or MAX_ASSUMED_CONTEXT_TOKENS
+    return int(window * OUTPUT_LIMIT_WINDOW_FRACTION * OUTPUT_CHARS_PER_TOKEN)
 
 
 @lru_cache(maxsize=1)
@@ -263,7 +297,7 @@ def load_config() -> dict[str, Any]:
 # versions. The bundled config.json ships the current value, so fresh
 # seeds never migrate; existing files get the stamp the first time the
 # migration runs.
-CONFIG_VERSION = 3
+CONFIG_VERSION = 4
 
 
 def _migrate_config(
@@ -283,6 +317,11 @@ def _migrate_config(
     take longer than 120 s to arrive, so a seeded 120000 wins over the
     bundled 200000 the same way the stale TTL did.
 
+    Version 4 replaces the fixed `max_command_output_chars` seed (40000)
+    with a dynamic budget: 30% of the model's context window. The old
+    seed wins over the dynamic default the same way the stale timeout
+    did, so it is dropped and the bundled null (auto) applies.
+
     Each version's work runs only for files stamped below it, so an
     explicit value written alongside a current stamp is a user choice,
     not a stale seed. The corrected file is persisted when possible; a
@@ -300,6 +339,9 @@ def _migrate_config(
     stale_ttl = version < 2 and user_config.get("anthropic_cache_ttl") == "5m"
     retired_min_chars = version < 2 and "elide_min_chars" in user_config
     stale_timeout = version < 3 and user_config.get("timeout_ms") == 120000
+    stale_output_limit = (
+        version < 4 and user_config.get("max_command_output_chars") == 40000
+    )
     updated = dict(user_config)
     updated["config_version"] = CONFIG_VERSION
     if stale_ttl:
@@ -310,6 +352,9 @@ def _migrate_config(
         merged["timeout_ms"] = DEFAULT_REQUEST_TIMEOUT_MS
     if retired_min_chars:
         del updated["elide_min_chars"]
+    if stale_output_limit:
+        del updated["max_command_output_chars"]
+        merged["max_command_output_chars"] = None
     try:
         temp_path = config_path.with_name(config_path.name + ".tmp")
         with open(temp_path, "w", encoding="utf-8") as config_file:
@@ -318,14 +363,18 @@ def _migrate_config(
         global _pending_migration_notice
         _pending_migration_notice = (
             f"Migrated config.json to version {CONFIG_VERSION}"
-            + _migration_change_summary(stale_ttl, retired_min_chars, stale_timeout)
+            + _migration_change_summary(
+                stale_ttl, retired_min_chars, stale_timeout, stale_output_limit
+            )
         )
     except OSError:
         global _migration_persist_failed
         _migration_persist_failed = True
         _pending_migration_notice = (
             f"Migrated config.json to version {CONFIG_VERSION}"
-            + _migration_change_summary(stale_ttl, retired_min_chars, stale_timeout)
+            + _migration_change_summary(
+                stale_ttl, retired_min_chars, stale_timeout, stale_output_limit
+            )
             + " (in memory only; the file could not be updated)"
         )
         logging.getLogger(__name__).warning(
@@ -351,7 +400,10 @@ _migration_persist_failed = False
 
 
 def _migration_change_summary(
-    stale_ttl: bool, retired_min_chars: bool, stale_timeout: bool
+    stale_ttl: bool,
+    retired_min_chars: bool,
+    stale_timeout: bool,
+    stale_output_limit: bool,
 ) -> str:
     """The parenthesized description of what a config migration changed."""
     changes = []
@@ -361,6 +413,8 @@ def _migration_change_summary(
         changes.append("dropped elide_min_chars")
     if stale_timeout:
         changes.append(f"timeout_ms 120000 -> {DEFAULT_REQUEST_TIMEOUT_MS}")
+    if stale_output_limit:
+        changes.append("max_command_output_chars 40000 -> auto")
     return f" ({'; '.join(changes)})" if changes else ""
 
 

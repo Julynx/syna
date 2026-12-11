@@ -30,6 +30,7 @@ from .channel import (
     unwrap_channel,
     wrap_channel,
 )
+from .output import head_and_tail
 from .user_messages import ARCHIVE_MARKER_PATTERN
 
 RESULT_BLOCK_PATTERN = re.compile(r"(<result\s[^>]*>)(.*?)(</result>)", re.DOTALL)
@@ -157,8 +158,8 @@ def elide_tool_outputs(
     Message contents are updated in place. The system message and the most
     recent `keep_recent` history messages are left untouched. Only results
     carrying a `saved_to` path are elided; anything unrecoverable stays.
-    An elided result keeps its first and last `keep_chars` characters
-    around a one-line pointer, so the model retains the shape of the
+    An elided result keeps a line-aware excerpt of `keep_chars * 2`
+    characters beside a one-line pointer, so the model retains the shape of the
     result (command conclusions usually sit in the last lines, listings
     in the first) and only re-reads the file when it needs the exact
     middle. A result is rewritten only when the excerpt removes at least
@@ -339,10 +340,12 @@ def _elide_result_blocks(
 ) -> tuple[str, int]:
     """Elide every saved_to-bearing result output inside one message body.
 
-    Each elided output is replaced by a pointer plus its first and last
-    `keep_chars` characters. A result is left untouched when the excerpt
-    would not be strictly shorter than the output (nothing to remove), or
-    when the rewrite would save fewer than `min_savings_tokens` tokens.
+    Each elided output is replaced by a pointer plus a line-aware excerpt
+    (`head_and_tail`) of at most `keep_chars * 2` characters: the middle of
+    the longest lines is cut first, so line structure survives. A result is
+    left untouched when the excerpt would not be strictly shorter than the
+    output (nothing to remove), or when the rewrite would save fewer than
+    `min_savings_tokens` tokens.
     """
     count = 0
 
@@ -358,9 +361,8 @@ def _elide_result_blocks(
             excerpt = f"[{ELIDED_MARKER}; full text in {path}]"
         else:
             excerpt = (
-                f"[{ELIDED_MARKER}; first and last {keep_chars} chars kept;"
-                f" full text in {path}]\n"
-                f"{output[:keep_chars]}\n[...]\n{output[-keep_chars:]}"
+                f"[{ELIDED_MARKER}; full text in {path}]\n"
+                + head_and_tail(output, keep_chars * 2)
             )
         if len(excerpt) >= len(output):
             return match.group(0)

@@ -61,7 +61,11 @@ def _display_safe(text: str) -> str:
 
 
 def with_line_numbers(lines, start=1, limit=200):
-    """Render editable lines with 1-based numbers, `limit` lines from `start`."""
+    """Render editable lines with 1-based numbers, `limit` lines from `start`.
+
+    `read_file` prepends the file's total line count; this renders the
+    requested window only.
+    """
     start -= 1
     window = list(enumerate(lines[start : start + limit], start=start + 1))
 
@@ -77,7 +81,8 @@ def with_line_numbers(lines, start=1, limit=200):
 
 def read_file(file: Path | str, start=1, limit=200):
     lines, _, _ = _read_lines(file)
-    return with_line_numbers([_display_safe(line) for line in lines], start, limit)
+    numbered = with_line_numbers([_display_safe(line) for line in lines], start, limit)
+    return f"[{len(lines)} lines]\n{numbered}"
 
 
 def is_create_only(operations) -> bool:

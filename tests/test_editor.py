@@ -169,6 +169,26 @@ def test_line_numbers_match_grep_numbering():
     print("PASS line numbering matches grep -n on form feeds")
 
 
+def test_read_file_reports_the_total_line_count():
+    """The first line of a read states the file's total line count.
+
+    The model can size a follow-up window (or decide the file is fully
+    visible) without re-reading or counting.
+    """
+    from syna.capabilities.editor import read_file
+
+    path = _make_file()
+    numbered = read_file(path)
+    first_line = numbered.split("\n")[0]
+    assert first_line == "[3 lines]", first_line
+    assert "1  line one" in numbered
+
+    partial = read_file(path, start=2, limit=1)
+    assert partial.split("\n")[0] == "[3 lines]", "the count covers the file"
+    assert "2  line two" in partial
+    assert "3  line three" not in partial
+
+
 def test_replace_string_swaps_the_unique_match():
     path = _make_file()
     edit_file(
@@ -324,6 +344,7 @@ def main():
     test_missing_trailing_newline_is_preserved()
     test_non_utf8_bytes_survive_an_unrelated_edit()
     test_line_numbers_match_grep_numbering()
+    test_read_file_reports_the_total_line_count()
     test_replace_string_swaps_the_unique_match()
     test_replace_string_requires_exactly_one_match()
     test_replace_string_sees_the_result_of_line_operations()

@@ -13,6 +13,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
+from _runner import MonkeyPatch
+
 from syna.capabilities import tools
 
 WINDOWS_GIT_BASH = Path("C:/Program Files/Git/bin/bash.exe")
@@ -90,16 +92,31 @@ def main():
     assert "hello world" in view and "root" in view, view
 
     view = run_scripts("printf ''", 0)
-    assert view.strip() == "(no output)", view
+    assert view.strip() == "(exit 0, no output)", view
 
     big = "; ".join(f"echo line-{index}" for index in range(3000))
     view = run_scripts(big, 0)
     assert "characters omitted" not in view
     assert "line-0" in view and "line-2999" in view
 
-    huge = "; ".join(f"echo {'x' * 60}-{index}" for index in range(1200))
-    view = run_scripts(huge, 0)
-    assert "bytes omitted" in view, view[:200]
+    # A 200K-token model window sets the reader's elision budget: 30% of
+    # the window in characters (240000), so an 80KB output stays whole.
+    patch = MonkeyPatch()
+    patch.setattr(tools, "load_output_limit_chars", lambda: 240000)
+    try:
+        huge = "; ".join(f"echo {'x' * 60}-{index}" for index in range(1200))
+        view = run_scripts(huge, 0)
+        assert "bytes omitted" not in view, view[:200]
+        assert "x" * 60 + "-0" in view and "x" * 60 + "-1199" in view
+
+        # With the budget cut to 4000 characters, the reader trims the
+        # byte middle and keeps the head and the tail.
+        patch.setattr(tools, "load_output_limit_chars", lambda: 4000)
+        view = run_scripts(huge, 0)
+        assert "bytes omitted" in view, view[:200]
+        assert "x" * 60 + "-0" in view and "x" * 60 + "-1199" in view
+    finally:
+        patch.undo()
 
     view = run_scripts("echo before; sleep 30; echo after", 124, timeout_s=3)
     assert "before" in view and "after" not in view, view

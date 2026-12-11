@@ -93,6 +93,20 @@ def test_host_command_and_file_tools_use_the_launch_directory():
         assert pop_last_exit_code() == 0
 
 
+def test_host_command_empty_output_names_the_exit_code():
+    """An empty result is explicit about succeeding with no output."""
+    with (
+        tempfile.TemporaryDirectory(prefix="syna-unleashed-empty-") as root,
+        unleashed_mode(root),
+    ):
+        set_call_output_path(None)
+        result = tools.execute_command(
+            sys.executable,
+            ["-c", "import sys; sys.exit(0)"],
+        )
+        assert result == "(exit 0, no output)", result
+
+
 def test_host_command_chaining_and_exit_codes():
     """Chained commands run and failures keep honest exit codes."""
     with (
@@ -525,6 +539,7 @@ def main():
     run_suite(
         [
             test_host_command_and_file_tools_use_the_launch_directory,
+            test_host_command_empty_output_names_the_exit_code,
             test_host_command_chaining_and_exit_codes,
             test_host_process_runs_and_keeps_output,
             test_host_watcher_cap_kills_the_process,

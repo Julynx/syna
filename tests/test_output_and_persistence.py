@@ -54,12 +54,51 @@ def test_head_and_tail_short_text_untouched():
 
 
 def test_head_and_tail_keeps_both_ends():
+    """A single long line keeps its head and tail around the marker."""
     text = "A" * 500 + "MIDDLE" + "B" * 500
     cut = head_and_tail(text, 200, "/tool_outputs/a.txt")
-    assert cut.startswith("A" * 100)
-    assert cut.endswith("B" * 100)
+    assert cut.startswith("A" * 50), "the head survives"
+    assert "(... truncated ...)" in cut
+    first_line = cut.split("\n")[0]
+    assert first_line.endswith("B" * 50), "the tail survives"
     assert "MIDDLE" not in cut
-    assert "806 characters omitted in /tool_outputs/a.txt" in cut
+    assert len(cut) <= 200
+    assert "[full text in /tool_outputs/a.txt]" in cut
+
+
+def test_head_and_tail_preserves_line_structure():
+    """Multi-line output keeps every line and its start and end.
+
+    read_file renders numbered lines; cutting line middles must keep the
+    numbers, so a follow-up edit targets the same lines.
+    """
+    lines = [f"{number:4d}  {'x' * 300}" for number in range(1, 11)]
+    text = "\n".join(lines)
+    # Ten 306-char lines can shed at most 10 * (306 - 19 - 2 * 24) chars,
+    # so 700 is the smallest budget the line-aware phase can meet.
+    cut = head_and_tail(text, 700, None)
+    cut_lines = cut.split("\n")
+    assert len(cut_lines) == 10, "line count must survive"
+    for number, line in enumerate(cut_lines, start=1):
+        assert line.startswith(f"{number:4d}  "), "line start and number survive"
+        assert "(... truncated ...)" in line, "the middle is marked"
+    assert len(cut) <= 700
+
+
+def test_head_and_tail_falls_back_when_lines_cannot_fit():
+    """Many short lines leave nothing to trim: cut the middle of the text."""
+    text = "\n".join("ab" for _ in range(1000))
+    cut = head_and_tail(text, 200, None)
+    assert "characters omitted" in cut
+    assert cut.startswith("ab\nab")
+    assert cut.endswith("\nab\nab")
+
+
+def test_head_and_tail_pointer_counts_toward_the_budget():
+    text = "y" * 3000
+    cut = head_and_tail(text, 200, "/tool_outputs/b.txt")
+    assert len(cut) <= 200
+    assert cut.rstrip().endswith("[full text in /tool_outputs/b.txt]")
 
 
 def test_bounded_output_empty_becomes_placeholder():
@@ -68,10 +107,34 @@ def test_bounded_output_empty_becomes_placeholder():
 
 
 def test_bounded_output_cleans_before_counting():
+    """ANSI stripping happens before the budget: a 50-char line at a 30
+    budget is too short to cut line-wise, so the text middle is cut."""
     text = "\x1b[31m" + "x" * 50 + "\x1b[0m"
     result = bounded_output(text, 30, None)
     assert "\x1b" not in result
     assert "characters omitted" in result
+
+
+def test_output_limit_scales_with_the_context_window():
+    """No configured limit: the budget is 30% of the model's window.
+
+    The session sets the window each turn; when it is unknown, the
+    largest context in common use is assumed. The session global is
+    restored so other tests see the fallback.
+    """
+    from syna.config import load_output_limit_chars, set_context_window_tokens
+
+    set_context_window_tokens(None)
+    try:
+        assert load_output_limit_chars() == 1_200_000, (
+            "an unknown window assumes the largest context in common use"
+        )
+        set_context_window_tokens(200_000)
+        assert load_output_limit_chars() == 240_000
+        set_context_window_tokens(1_000_000)
+        assert load_output_limit_chars() == 1_200_000
+    finally:
+        set_context_window_tokens(None)
 
 
 def _parse_with_pod(tool_calls, pod: FakePod):
@@ -186,6 +249,10 @@ def main():
     test_head_and_tail_keeps_both_ends()
     test_bounded_output_empty_becomes_placeholder()
     test_bounded_output_cleans_before_counting()
+    test_head_and_tail_preserves_line_structure()
+    test_head_and_tail_falls_back_when_lines_cannot_fit()
+    test_head_and_tail_pointer_counts_toward_the_budget()
+    test_output_limit_scales_with_the_context_window()
     test_persistence_saves_host_tool_output_to_pod()
     test_persistence_skipped_for_pod_native_tools()
     test_persistence_failure_keeps_output_and_drops_saved_to()

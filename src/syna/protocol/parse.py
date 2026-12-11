@@ -1019,7 +1019,7 @@ def parse_and_execute_tools(
                     "tool_call_id": call_id,
                     "name": tool_name,
                     "signature": signature,
-                    "output": str(output) if output else "(noted)",
+                    "output": str(output) if output else "(thought recorded)",
                     "status": "ok",
                     "raw": raw_json[:6000],
                     "arguments": tool_arguments,

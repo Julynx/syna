@@ -3224,9 +3224,10 @@ async function openSettingsModal() {
 
   const { row: outLimitRow } = createField({
     label: "Output Limit (chars)",
-    desc: "Tool output character ceiling above which output is cut to head and tail.",
+    desc: "Tool output character ceiling above which output is elided. Empty scales with the model's context window.",
     value: config.max_command_output_chars,
     defaultValue: defaults.max_command_output_chars,
+    placeholder: "auto",
     type: "number",
     onChange: (val) => {
       config.max_command_output_chars =
