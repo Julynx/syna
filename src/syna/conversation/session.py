@@ -24,6 +24,7 @@ from ..capabilities.verification import (
 from ..config import (
     ALLEGRO_TIMEOUT_SCALE,
     DEFAULT_CONTEXT_BUDGET_TOKENS,
+    DEFAULT_ELIDE_KEEP_RECENT_TOKENS,
     DEFAULT_MODEL,
     get_env,
     get_logger,
@@ -912,6 +913,20 @@ def _detail_text(text) -> str:
     if len(text) > DETAIL_CAP_CHARS:
         return text[:DETAIL_CAP_CHARS] + "..."
     return text
+
+
+def elide_keep_recent_token_cap(configured: int | None, budget_tokens: int) -> int:
+    """The effective token cap on the recent elision window.
+
+    An explicit configured value wins verbatim (zero disables the cap).
+    Otherwise the cap scales with the model: 10% of the budget in force,
+    floored at the 40000-token default — on a 200K-window model the two
+    coincide, and on a 1M-window one the immune window grows to 75K
+    tokens instead of an absolute 4% slice.
+    """
+    if configured is not None:
+        return configured
+    return max(DEFAULT_ELIDE_KEEP_RECENT_TOKENS, budget_tokens // 10)
 
 
 class AgentSession:
@@ -1973,13 +1988,16 @@ class AgentSession:
         still applies. Old image attachments are elided to text pointers
         when `elide_images` is on, gated by the same flat floor. The
         recent window is the configured message count capped at
-        `elide_keep_recent_tokens` tokens. Lossless: elided content
+        `elide_keep_recent_tokens` tokens - an explicit config value, or
+        when unset 10% of the budget in force floored at its default.
+        Lossless: elided content
         stays readable in the pod at its saved_to path, image path, or
         archive path.
         """
         interval = self.elide_interval_messages
         interval_reached = bool(interval) and len(history) >= interval
-        budget_exceeded = total_tokens > self._current_budget()
+        budget = self._current_budget()
+        budget_exceeded = total_tokens > budget
         if not (interval_reached or budget_exceeded):
             return 0
         batch_due = self._requests_since_elide >= self.elide_every_requests
@@ -1990,7 +2008,7 @@ class AgentSession:
         keep_recent = recent_window_size(
             self.messages,
             self.elide_keep_recent_messages,
-            self.elide_keep_recent_tokens,
+            elide_keep_recent_token_cap(self.elide_keep_recent_tokens, budget),
         )
         elided = elide_tool_outputs(
             self.messages,

@@ -264,21 +264,29 @@ def get_context_window_tokens() -> int | None:
     return getattr(_context_window_state, "tokens", None)
 
 
-def _valid_output_limit(value: Any) -> int | None:
-    """The configured output limit as a positive int, or None when unusable.
+def _valid_positive_int(value: Any) -> int | None:
+    """The configured numeric value as a positive int, or None when unusable.
 
-    Anything a hand edit or a rogue API client can put in the key — a
-    string, a boolean, zero, a negative — must not crash every tool
-    batch or silently mean "unbounded": an unusable value falls back to
-    the dynamic budget the same way a bogus `context_budget_tokens`
-    falls back to the default.
+    Anything a hand edit or a rogue API client can put in a numeric
+    config key — a string, a boolean, NaN, Infinity, zero, a negative —
+    must not crash callers or silently mean something else: an unusable
+    value falls back to the caller's default.
     """
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
     if isinstance(value, float) and not math.isfinite(value):
         return None
-    limit = int(value)
-    return limit if limit > 0 else None
+    number = int(value)
+    return number if number > 0 else None
+
+
+def _valid_output_limit(value: Any) -> int | None:
+    """The configured output limit as a positive int, or None when unusable.
+
+    An unusable value falls back to the dynamic budget the same way a
+    bogus `context_budget_tokens` falls back to the default.
+    """
+    return _valid_positive_int(value)
 
 
 def _fallback_window_tokens() -> int:
@@ -345,7 +353,7 @@ def load_config() -> dict[str, Any]:
 # versions. The bundled config.json ships the current value, so fresh
 # seeds never migrate; existing files get the stamp the first time the
 # migration runs.
-CONFIG_VERSION = 5
+CONFIG_VERSION = 6
 
 
 def _matches_seed(value: Any, seed: int) -> bool:
@@ -390,6 +398,13 @@ def _migrate_config(
     count and numbering of a typical numbered read, which a 400-character
     excerpt structurally cannot. The seeded 200 is dropped the same way.
 
+    Version 6 makes the recent-window token cap scale with the model:
+    the seeded fixed 40000 tokens is 20% of a 200K window but only 4% of
+    a 1M one, so big-context models lost sight of their recent work far
+    too soon. The seed is dropped; the session derives the cap from the
+    resolved budget (10% of it, floored at the 40000 default) unless the
+    user sets an explicit value.
+
     Each version's work runs only for files stamped below it, so an
     explicit value written alongside a current stamp is a user choice,
     not a stale seed. The corrected file is persisted when possible; a
@@ -413,6 +428,9 @@ def _migrate_config(
     stale_keep_chars = version < 5 and _matches_seed(
         user_config.get("elide_keep_chars"), 200
     )
+    stale_keep_recent = version < 6 and _matches_seed(
+        user_config.get("elide_keep_recent_tokens"), 40000
+    )
     updated = dict(user_config)
     updated["config_version"] = CONFIG_VERSION
     if stale_ttl:
@@ -429,6 +447,9 @@ def _migrate_config(
     if stale_keep_chars:
         del updated["elide_keep_chars"]
         merged["elide_keep_chars"] = DEFAULT_ELIDE_KEEP_CHARS
+    if stale_keep_recent:
+        del updated["elide_keep_recent_tokens"]
+        merged["elide_keep_recent_tokens"] = None
     try:
         temp_path = config_path.with_name(config_path.name + ".tmp")
         with open(temp_path, "w", encoding="utf-8") as config_file:
@@ -443,6 +464,7 @@ def _migrate_config(
                 stale_timeout,
                 stale_output_limit,
                 stale_keep_chars,
+                stale_keep_recent,
             )
         )
     except OSError:
@@ -456,6 +478,7 @@ def _migrate_config(
                 stale_timeout,
                 stale_output_limit,
                 stale_keep_chars,
+                stale_keep_recent,
             )
             + " (in memory only; the file could not be updated)"
         )
@@ -487,6 +510,7 @@ def _migration_change_summary(
     stale_timeout: bool,
     stale_output_limit: bool,
     stale_keep_chars: bool,
+    stale_keep_recent: bool,
 ) -> str:
     """The parenthesized description of what a config migration changed."""
     changes = []
@@ -500,6 +524,8 @@ def _migration_change_summary(
         changes.append("max_command_output_chars 40000 -> auto")
     if stale_keep_chars:
         changes.append(f"elide_keep_chars 200 -> {DEFAULT_ELIDE_KEEP_CHARS}")
+    if stale_keep_recent:
+        changes.append("elide_keep_recent_tokens 40000 -> auto")
     return f" ({'; '.join(changes)})" if changes else ""
 
 
@@ -848,17 +874,20 @@ def load_elide_min_savings_tokens() -> int:
     )
 
 
-def load_elide_keep_recent_tokens() -> int:
-    """Return the token cap on the recent elision window.
+def load_elide_keep_recent_tokens() -> int | None:
+    """Return the token cap on the recent elision window, or None for auto.
 
     The recent window is `elide_keep_recent_messages` messages, but
     twelve messages can still hold a fresh ten-thousand-token output, so
     the window is additionally capped at this many tokens: the window
     shrinks until its contents fit. Zero disables the cap.
+
+    None (the seeded value removed by the version 6 migration) means the
+    session derives the cap from the resolved budget: 10% of it with the
+    default floor, so big-window models keep proportionally more recent
+    context instead of a fixed 40000-token slice.
     """
-    return load_config().get(
-        "elide_keep_recent_tokens", DEFAULT_ELIDE_KEEP_RECENT_TOKENS
-    )
+    return _valid_positive_int(load_config().get("elide_keep_recent_tokens"))
 
 
 def load_elide_keep_chars() -> int:

@@ -406,6 +406,23 @@ def test_recent_window_size_caps_by_tokens():
     assert recent_window_size(messages, 0, 50000) == 0, "count zero stays zero"
 
 
+def test_recent_window_cap_scales_with_the_budget():
+    """No configured cap: 10% of the budget in force, floored at 40000.
+
+    An explicit config value (including zero, which disables the cap)
+    wins verbatim, so the version 6 migration's auto behavior never
+    overrides a deliberate choice.
+    """
+    from syna.conversation.session import elide_keep_recent_token_cap
+
+    assert elide_keep_recent_token_cap(None, 300000) == 40000, "the floor holds"
+    assert elide_keep_recent_token_cap(None, 750000) == 75000, (
+        "a big-window model keeps proportionally more recent context"
+    )
+    assert elide_keep_recent_token_cap(25000, 750000) == 25000, "explicit wins"
+    assert elide_keep_recent_token_cap(0, 750000) == 0, "zero disables the cap"
+
+
 def test_elide_keep_recent_larger_than_history_protects_everything():
     """A window covering the whole list must not wrap around and elide.
 
@@ -960,6 +977,7 @@ def main():
             test_elide_images_respect_the_savings_floor,
             test_elide_images_never_touches_plain_messages,
             test_recent_window_size_caps_by_tokens,
+            test_recent_window_cap_scales_with_the_budget,
             test_recent_window_size_counts_image_messages_by_their_estimate,
             test_recent_window_size_counts_the_system_message_on_short_histories,
             test_elide_keep_recent_larger_than_history_protects_everything,

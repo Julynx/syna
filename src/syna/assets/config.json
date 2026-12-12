@@ -1,5 +1,5 @@
 {
-  "config_version": 5,
+  "config_version": 6,
   "timeout_ms": 200000,
   "retry": {
     "strategy": "backoff",
@@ -23,7 +23,7 @@
   "max_steps_per_turn": 100,
   "step_warning_remaining": 20,
   "elide_keep_recent_messages": 12,
-  "elide_keep_recent_tokens": 40000,
+  "elide_keep_recent_tokens": null,
   "elide_interval_messages": 30,
   "elide_every_requests": 10,
   "elide_keep_chars": 400,

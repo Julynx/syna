@@ -831,6 +831,59 @@ def test_config_migration_bumps_the_stale_output_limit():
         config_module.load_config.cache_clear()
 
 
+def test_config_migration_makes_the_recent_window_cap_auto():
+    """A seeded 40000 recent-window cap becomes auto: 10% of the budget.
+
+    Version 6 makes the cap scale with the model's context. A different
+    value is a deliberate user choice and survives; the stale seed is
+    dropped in any numeric shape, like the other migrated defaults.
+    """
+    import syna.config as config_module
+
+    home_override = tempfile.mkdtemp(prefix="syna-migrate-v6-")
+    config_path = Path(home_override) / "config.json"
+    stale = {"config_version": 5, "elide_keep_recent_tokens": 40000}
+    config_path.write_text(json.dumps(stale), encoding="utf-8")
+    previous = os.environ.get("SYNA_HOME")
+    os.environ["SYNA_HOME"] = home_override
+    paths.get_data_home.cache_clear()
+    config_module.load_config.cache_clear()
+    try:
+        merged = config_module.load_config()
+        assert merged["elide_keep_recent_tokens"] is None, (
+            "the stale 40000 must not mask the dynamic cap"
+        )
+        on_disk = json.loads(config_path.read_text(encoding="utf-8"))
+        assert "elide_keep_recent_tokens" not in on_disk, (
+            "persisted: the user file drops the stale seed"
+        )
+        assert on_disk["config_version"] == config_module.CONFIG_VERSION
+
+        chosen = {"config_version": 5, "elide_keep_recent_tokens": 25000}
+        config_path.write_text(json.dumps(chosen), encoding="utf-8")
+        config_module.load_config.cache_clear()
+        merged = config_module.load_config()
+        assert merged["elide_keep_recent_tokens"] == 25000, (
+            "a user's explicit non-default cap is a choice, not a stale seed"
+        )
+
+        for stale_shape in ("40000", 40000.0):
+            stale = {"config_version": 5, "elide_keep_recent_tokens": stale_shape}
+            config_path.write_text(json.dumps(stale), encoding="utf-8")
+            config_module.load_config.cache_clear()
+            merged = config_module.load_config()
+            assert merged["elide_keep_recent_tokens"] is None, (
+                f"the stale seed as {stale_shape!r} must become auto"
+            )
+    finally:
+        if previous is None:
+            os.environ.pop("SYNA_HOME", None)
+        else:
+            os.environ["SYNA_HOME"] = previous
+        paths.get_data_home.cache_clear()
+        config_module.load_config.cache_clear()
+
+
 def test_config_migration_bumps_the_stale_keep_chars():
     """A seeded 200 elide_keep_chars becomes 400: structure-preserving.
 
@@ -992,6 +1045,7 @@ def main():
             test_bundled_config_carries_direct_indexed_keys,
             test_config_migration_bumps_the_stale_output_limit,
             test_config_migration_bumps_the_stale_keep_chars,
+            test_config_migration_makes_the_recent_window_cap_auto,
             test_bundled_config_ships_the_current_version_stamp,
             test_load_config_merges_defaults_under_user_values,
             test_config_migration_repairs_a_stale_default,
