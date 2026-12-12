@@ -489,7 +489,7 @@ def _copy_from_pod(container, pod_path: str, host_dir: Path) -> str | None:
 
 def read_file(file_path: str, start: int = 1, limit: int = 1000):
     """
-    Read a text file with its real line numbers; use them with `edit_file`. Prefer this tool to `cat`. Long outputs may be truncated; if you need information from the truncated section and the result carries a `saved_to` path, inspect it with `grep -n` or read it with a `start` value and a smaller `limit` to avoid truncation.
+    Read a text file with its real line numbers; use them with `edit_file`. Prefer this tool to `cat`.
 
     - `file_path` (string, required): Absolute path in the pod.
     - `start` (integer, optional): First line to read, counting from 1; default 1.
