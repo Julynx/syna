@@ -1075,7 +1075,9 @@ the loop, `ask_utils.py` sends the model requests, and
   main session's totals and front-ends carry the whole agent tree's
   economic cost without waiting for termination (kills, runtime caps,
   and errors are covered by construction: spend is forwarded when it is
-  incurred, never aggregated at death). The chain is built from a
+  incurred, never aggregated at death; requests the endpoint bills at
+  zero — Go within its allowance — do not forward, since there is
+  nothing a front-end could render). The chain is built from a
   `cost_sink` thread-local (`state.py`), set per turn by `run_turn` and
   propagated to tool worker threads by `parse.py` alongside the other
   dispatch context: a main session's sink is its own reporter, a
@@ -1217,9 +1219,10 @@ translator (`friendly_go_error`) turns known Go failures (rejected key,
 missing subscription, exhausted allowance) into short actionable
 messages while unknown errors keep their raw text. The full strategy is
 described in [Prompt caching and prefix stability](#prompt-caching-and-prefix-stability). An
-optional `usage_callback` receives the (prompt_tokens, cached_tokens)
-pair of every response, including retried attempts, for session-level
-accounting. Accepts an optional `accept_reply`
+optional `usage_callback` receives the (prompt_tokens, cached_tokens,
+cost) triple of every response, including retried attempts, for
+session-level accounting; cost is `None` when the endpoint does not
+report one. Accepts an optional `accept_reply`
 validator that raises `ReplyRejected` on channel impersonation in content or
 tool call arguments. Transient empty responses are retried up to
 `EMPTY_RESPONSE_MAX_ATTEMPTS` times. Request dumps redact image data
@@ -1494,7 +1497,10 @@ read timeout (it is the session's largest single request) and rides the
 running turn's cancellation event, propagated next to the conversation
 provider: a Stop pressed during the review aborts the request at the
 transport-retry boundary and the tool reports the cancellation instead
-of a failure. The conversation snapshot arrives through
+of a failure. The reviewer's cost folds into the calling session's
+totals through the dispatch context's cost sink (`get_cost_sink`), so
+a review's price shows on the session's front-ends like subagent spend
+does. The conversation snapshot arrives through
 a thread-local provider (`set_conversation_log_provider` /
 `current_conversation_log_provider`), propagated into tool worker
 threads by `parse.py` like the container binding; failures follow the

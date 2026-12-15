@@ -91,6 +91,7 @@ def _capture_review_request(monkeypatch, reply="findings: none"):
         session_id=None,
         tools=None,
         tool_choice=None,
+        usage_callback=None,
         timeout_ms=None,
         cancel_event=None,
     ):
@@ -99,6 +100,7 @@ def _capture_review_request(monkeypatch, reply="findings: none"):
         calls["effort"] = effort
         calls["tools"] = tools
         calls["session_id"] = session_id
+        calls["usage_callback"] = usage_callback
         calls["timeout_ms"] = timeout_ms
         calls["cancel_event"] = cancel_event
         return {"content": reply}
@@ -257,6 +259,76 @@ def test_review_work_carries_the_turn_cancel_event(monkeypatch):
     finally:
         verification.pop_turn_cancel_event()
     assert calls["cancel_event"] is event
+
+
+def test_review_work_forwards_reviewer_cost_to_the_session(monkeypatch):
+    """The reviewer's spend lands in the dispatch context's cost sink.
+
+    The request runs on a tool worker thread carrying the calling
+    session's cost sink, so a review's price reaches the main session's
+    totals and front-ends the same way subagent spend does.
+    """
+    from syna.state import get_cost_sink, set_cost_sink
+
+    _capture_review_request(monkeypatch)
+    monkeypatch.setattr(verification, "get_env", lambda: {"VERIFIER_MODEL": "r/x"})
+
+    forwarded = []
+
+    def reviewer_request(client, model, messages, **kwargs):
+        assert get_cost_sink() is not None, (
+            "the reviewer must run with the session's sink bound"
+        )
+        forwarded.append(kwargs["usage_callback"])
+        if kwargs["usage_callback"] is not None:
+            kwargs["usage_callback"](900, 0, 0.37)
+        return {"content": "findings: none"}
+
+    monkeypatch.setattr(verification, "ask_question", reviewer_request)
+    forwarded_costs = []
+
+    def run_with_sink():
+        set_cost_sink(lambda cost: forwarded_costs.append(cost))
+        try:
+            return _with_provider(
+                lambda: [{"role": "user", "content": "task"}],
+                lambda: TOOL_REGISTRY["review_work"](summary="s"),
+            )
+        finally:
+            set_cost_sink(None)
+
+    result = run_with_sink()
+
+    assert result == "findings: none"
+    assert len(forwarded) == 1
+    assert forwarded[0] is not None, (
+        "a bound sink must reach the reviewer request as its usage callback"
+    )
+    assert forwarded_costs == [0.37], (
+        "the reviewer request's cost must reach the calling session's sink"
+    )
+
+
+def test_review_work_records_no_callback_without_a_sink(monkeypatch):
+    """Outside an agent turn there is no session to report cost to."""
+    from syna.state import get_cost_sink
+
+    _capture_review_request(monkeypatch)
+    monkeypatch.setattr(verification, "get_env", lambda: {"VERIFIER_MODEL": "r/x"})
+
+    def reviewer_request(client, model, messages, **kwargs):
+        assert get_cost_sink() is None
+        assert kwargs["usage_callback"] is None, (
+            "no sink means no usage callback to build"
+        )
+        return {"content": "findings: none"}
+
+    monkeypatch.setattr(verification, "ask_question", reviewer_request)
+    result = _with_provider(
+        lambda: [{"role": "user", "content": "task"}],
+        lambda: TOOL_REGISTRY["review_work"](summary="s"),
+    )
+    assert result == "findings: none"
 
 
 def test_review_work_reports_a_cancelled_request(monkeypatch):
@@ -492,6 +564,7 @@ def test_run_turn_wires_the_reviewer_end_to_end(monkeypatch):
         session_id=None,
         tools=None,
         tool_choice=None,
+        usage_callback=None,
         timeout_ms=None,
         cancel_event=None,
     ):
@@ -554,6 +627,8 @@ def main():
             test_review_work_requires_a_conversation_provider,
             test_review_work_doubles_the_request_timeout,
             test_review_work_carries_the_turn_cancel_event,
+            test_review_work_forwards_reviewer_cost_to_the_session,
+            test_review_work_records_no_callback_without_a_sink,
             test_review_work_reports_a_cancelled_request,
             test_tool_batch_carries_the_turn_cancel_event_to_tools,
             test_review_work_without_model_falls_back_to_default,

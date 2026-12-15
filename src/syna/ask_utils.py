@@ -261,7 +261,8 @@ def ask_question(
     session_id: str | None = None,
     tools: list[dict] | None = None,
     tool_choice: str | dict | None = None,
-    usage_callback: Callable[[int | None, int | None], None] | None = None,
+    usage_callback: Callable[[int | None, int | None, float | None], None]
+    | None = None,
     timeout_ms: int | None = None,
     cancel_event: threading.Event | None = None,
 ) -> dict:

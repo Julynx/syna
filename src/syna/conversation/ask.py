@@ -150,7 +150,9 @@ def _format_usage(event) -> str:
     on_go = isinstance(allowance, dict) and isinstance(
         allowance.get("percent"), (int, float)
     )
-    if cost_text is not None and (not on_go or cost > 0):
+    if cost_text is not None and (
+        not on_go or (isinstance(cost, (int, float)) and cost > 0)
+    ):
         parts.append(cost_text)
     if on_go:
         parts.append(f"Go {round(allowance['percent'])}%")

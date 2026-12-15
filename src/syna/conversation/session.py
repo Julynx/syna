@@ -1015,8 +1015,6 @@ class AgentSession:
             "cached_tokens": 0,
             "cost": 0.0,
         }
-        # The totals are mutated by foreign threads once a subagent
-        # session forwards its spend, so every read-modify-write is locked.
         self._usage_lock = threading.Lock()
         self._last_context_tokens: int | None = None
         self._last_context_window: int | None = None
@@ -1360,7 +1358,9 @@ class AgentSession:
         When the endpoint reports a cost and the session has a parent to
         report to (a subagent session's `cost_sink`), the cost also
         bubbles up: a main session has no sink, so its own requests only
-        accumulate locally.
+        accumulate locally. Zero-cost requests do not forward: there is
+        nothing a front-end could show, and Go within its allowance
+        would otherwise emit an identical event per subagent request.
         """
         with self._usage_lock:
             self._usage_totals["requests"] += 1
@@ -1371,7 +1371,7 @@ class AgentSession:
             if cost is not None:
                 self._usage_totals["cost"] += cost
             requests = self._usage_totals["requests"]
-        if cost is not None and self.cost_sink is not None:
+        if cost and self.cost_sink is not None:
             self.cost_sink(cost)
         if not requests % CACHE_SUMMARY_INTERVAL_REQUESTS:
             self._log_cache_summary(reset=False)
@@ -1406,7 +1406,12 @@ class AgentSession:
         and chip carry the whole agent tree's economic cost. The totals
         update and the emitted event's cost read are one locked step, so
         a concurrent main-loop request can never emit a torn total.
+        Zero and None are refused: the caller gates on the endpoint
+        reporting a cost, and a zero-cost request changes nothing a
+        front-end could render.
         """
+        if not cost:
+            return
         with self._usage_lock:
             self._usage_totals["cost"] += cost
             reportable = self._last_context_tokens is not None

@@ -24,6 +24,7 @@ from ..config import (
     read_asset_text,
 )
 from ..protocol.images import redact_image_data
+from ..state import get_cost_sink
 
 REVIEW_TOOL_NAME = "review_work"
 DEFAULT_VERIFIER_EFFORT = "high"
@@ -111,7 +112,10 @@ def run_verification(summary: str):
     single request (the serialized conversation tail at high effort), so
     it gets twice the normal read timeout; a Stop pressed during it
     aborts the request at the transport-retry boundary and the tool
-    reports the cancellation instead of a failure.
+    reports the cancellation instead of a failure. When the dispatch
+    context carries a cost sink (any agent turn), the reviewer's spend
+    folds into the calling session's totals through it, so the review's
+    price shows on the session's front-ends like subagent spend does.
     """
     logger = get_logger()
     provider = current_conversation_log_provider()
@@ -142,6 +146,7 @@ def run_verification(summary: str):
     tail_chars = load_verify_log_tail_chars()
     serialized = redact_image_data(json.dumps(messages, ensure_ascii=False))
     log_tail = serialized[-tail_chars:]
+    cost_sink = get_cost_sink()
     try:
         with create_model_client() as client:
             response = ask_question(
@@ -154,6 +159,11 @@ def run_verification(summary: str):
                 # Each review is its own conversation: OpenCode Go's
                 # required session header needs a stable id for it.
                 session_id=f"syna-reviewer-{uuid.uuid4().hex[:12]}",
+                usage_callback=(
+                    lambda prompt_tokens, cached_tokens, cost: cost_sink(cost)
+                )
+                if cost_sink is not None
+                else None,
                 timeout_ms=2 * load_request_timeout_ms(),
                 cancel_event=current_turn_cancel_event(),
             )

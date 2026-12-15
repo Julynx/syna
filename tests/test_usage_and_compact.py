@@ -586,6 +586,37 @@ def test_background_cost_reports_are_thread_safe():
     assert abs(parent._usage_totals["cost"] - 1.6) < 1e-9
 
 
+def test_zero_cost_subagent_requests_do_not_forward():
+    """A zero-cost request changes nothing a front-end could render.
+
+    Go within its allowance reports cost 0 for every request; forwarding
+    it would emit an identical event per subagent request, so falsy
+    costs stay local.
+    """
+    events = []
+    parent = _make_session(events)
+    parent.client = FakeChat(
+        [FakeMessage(content="hello", tool_calls=None)],
+        prompt_tokens=8000,
+        cached_tokens=0,
+        cost=0.02,
+    )
+    parent.run_turn("probe")
+
+    subagent = _make_subagent_session(parent, [])
+    subagent.client = FakeChat(
+        [FakeMessage(content="did the work", tool_calls=None)],
+        prompt_tokens=3000,
+        cached_tokens=0,
+        cost=0.0,
+    )
+    subagent.run_turn("goal")
+
+    assert parent._usage_totals["cost"] == 0.02
+    usage_events = [event for event in events if event.get("type") == "usage"]
+    assert len(usage_events) == 1, usage_events
+
+
 def main():
     run_suite(
         [
@@ -593,6 +624,7 @@ def main():
             test_main_loop_pairs_the_estimate_with_real_usage,
             test_summarizer_requests_accumulate_without_emitting,
             test_subagent_cost_bubbles_to_the_parent_per_request,
+            test_zero_cost_subagent_requests_do_not_forward,
             test_forwarded_cost_before_the_first_main_request_skips_the_emit,
             test_nested_spawns_chain_their_cost_through_the_tree,
             test_background_cost_reports_are_thread_safe,
