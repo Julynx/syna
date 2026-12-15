@@ -163,6 +163,25 @@ def get_runtime_key() -> object | None:
     return getattr(_local, "runtime_key", None)
 
 
+def set_cost_sink(sink) -> None:
+    """Bind the active turn's cost reporter to the calling thread.
+
+    The sink receives the dollar cost of every recorded model request in
+    the calling context: a main session binds its own reporter, a
+    subagent session binds a forwarder to its spawner's sink, so
+    subagent spend bubbles up to the main conversation's totals. The
+    dispatch layer propagates it onto tool worker threads, so a
+    `subagent` spawn executed inside a batch picks up the spawner's
+    sink.
+    """
+    _call_context.cost_sink = sink
+
+
+def get_cost_sink():
+    """Return the calling context's cost sink, or None."""
+    return getattr(_call_context, "cost_sink", None)
+
+
 def build_pod_host_config(
     memory_mb: int | None = None, pids_limit: int | None = None
 ) -> dict:

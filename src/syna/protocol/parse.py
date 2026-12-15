@@ -73,6 +73,7 @@ from ..state import (
     get_background_level,
     get_background_record,
     get_container,
+    get_cost_sink,
     get_registered_container,
     get_runtime_key,
     next_call_index,
@@ -83,6 +84,7 @@ from ..state import (
     set_background_record,
     set_call_output_path,
     set_cancel_event,
+    set_cost_sink,
     set_last_exit_code,
     set_runtime_key,
     unregister_container,
@@ -386,6 +388,7 @@ def execute_tool_with_timeout(
     background_level = get_background_level()
     background_allegro = get_background_allegro()
     background_record = get_background_record()
+    cost_sink = get_cost_sink()
     context_window_tokens = get_context_window_tokens()
     finished = threading.Event()
     cancel_event = threading.Event()
@@ -403,6 +406,7 @@ def execute_tool_with_timeout(
         set_background_level(background_level)
         set_background_allegro(background_allegro)
         set_background_record(background_record)
+        set_cost_sink(cost_sink)
         set_context_window_tokens(context_window_tokens)
         set_call_output_path(output_path)
         set_cancel_event(cancel_event)
@@ -418,6 +422,7 @@ def execute_tool_with_timeout(
             set_background_level(None)
             set_background_allegro(None)
             set_background_record(None)
+            set_cost_sink(None)
             set_context_window_tokens(None)
             pop_conversation_log_provider()
             pop_turn_cancel_event()

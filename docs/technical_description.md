@@ -1069,6 +1069,26 @@ the loop, `ask_utils.py` sends the model requests, and
   the reported cost is always 0); the compaction summarizer's and
   subagents' requests accumulate silently, so the front-end chip never
   flashes a non-conversational number.
+- **Subagent cost bubbling**: a subagent session is constructed with a
+  `cost_sink` — the spawner's `report_background_cost` — and forwards
+  every recorded request's cost to it as the request returns, so the
+  main session's totals and front-ends carry the whole agent tree's
+  economic cost without waiting for termination (kills, runtime caps,
+  and errors are covered by construction: spend is forwarded when it is
+  incurred, never aggregated at death). The chain is built from a
+  `cost_sink` thread-local (`state.py`), set per turn by `run_turn` and
+  propagated to tool worker threads by `parse.py` alongside the other
+  dispatch context: a main session's sink is its own reporter, a
+  subagent's is the sink its spawn captured, so a nested spawn forwards
+  through the intermediate agent and lands in the main session's
+  totals. A forwarded cost updates the parent's totals and emits a
+  `usage` event that re-sends the parent's last `context_tokens` /
+  `context_window` (the front-ends rebuild the whole chip from one
+  event, so a cost-only update must carry the gauge's numbers); before
+  the first main-loop request there is nothing to re-send, so only the
+  totals update and the next main-loop event carries the total. The
+  token gauge itself never includes subagent prompts: `context_tokens`
+  stays the main conversation's context size.
 - **Lone-think acceptance**: a reply containing only `think` calls is
   accepted rather than bounced; the reply persists in history, pending
   corrective notices from earlier malformed attempts are purged, the no-tool

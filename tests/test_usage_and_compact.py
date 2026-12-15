@@ -10,6 +10,7 @@ first, and announces when there is nothing to compact.
 
 import sys
 import tempfile
+import threading
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -449,12 +450,152 @@ def test_usage_events_omit_an_unknown_window():
     assert usage_events[0]["context_window"] is None
 
 
+def _make_subagent_session(parent, events):
+    """A subagent session wired to forward its spend to its spawner."""
+    from syna.conversation.session import AgentSession
+
+    subagent = AgentSession(
+        session_id="subagent-usage-test",
+        on_event=events.append,
+        cost_sink=parent.report_background_cost,
+    )
+    subagent.dump_path = (
+        Path(tempfile.mkdtemp(prefix="syna-subagent-usage-")) / "dump.json"
+    )
+    subagent.request_delay = 0
+    subagent.context_budget_tokens = 10**9
+    subagent.elide_keep_recent_messages = 0
+    subagent.elide_interval_messages = 10**6
+    subagent.elide_every_requests = 10**6
+    return subagent
+
+
+def test_subagent_cost_bubbles_to_the_parent_per_request():
+    """A subagent session forwards every request's cost to its spawner.
+
+    The parent's totals grow without a main-loop request of its own, and
+    the forwarded event re-sends the parent's last context numbers so
+    the chip's gauge survives the cost-only update.
+    """
+    events = []
+    parent = _make_session(events)
+    parent.client = FakeChat(
+        [FakeMessage(content="hello", tool_calls=None)],
+        prompt_tokens=8000,
+        cached_tokens=0,
+        cost=0.02,
+    )
+    parent.run_turn("probe")
+
+    subagent = _make_subagent_session(parent, [])
+    subagent.client = FakeChat(
+        [FakeMessage(content="did the work", tool_calls=None)],
+        prompt_tokens=3000,
+        cached_tokens=0,
+        cost=0.05,
+    )
+    subagent.run_turn("goal")
+
+    assert parent._usage_totals["cost"] == 0.07, "the spend must bubble up"
+    assert subagent._usage_totals["cost"] == 0.05, (
+        "the subagent's own totals stay local"
+    )
+    usage_events = [event for event in events if event.get("type") == "usage"]
+    assert len(usage_events) == 2, usage_events
+    assert usage_events[0]["cost"] == 0.02
+    assert usage_events[1]["cost"] == 0.07
+    assert usage_events[1]["context_tokens"] == 8000, (
+        "a cost-only update must carry the context the gauge renders"
+    )
+    assert usage_events[1]["context_window"] is None
+
+
+def test_forwarded_cost_before_the_first_main_request_skips_the_emit():
+    """Without context numbers there is nothing for the chip to rebuild.
+
+    The totals still absorb the cost; the next main-loop event carries
+    the whole total, so nothing is lost.
+    """
+    events = []
+    parent = _make_session(events)
+    parent.report_background_cost(0.5)
+    assert parent._usage_totals["cost"] == 0.5
+    assert not [event for event in events if event.get("type") == "usage"]
+
+    parent.client = FakeChat(
+        [FakeMessage(content="ok", tool_calls=None)],
+        prompt_tokens=100,
+        cached_tokens=0,
+        cost=0.1,
+    )
+    parent.run_turn("probe")
+
+    usage_events = [event for event in events if event.get("type") == "usage"]
+    assert usage_events[-1]["cost"] == 0.6
+
+
+def test_nested_spawns_chain_their_cost_through_the_tree():
+    """The context sink composes: each level forwards to its spawner.
+
+    A main session's sink is its own reporter; a subagent's is the sink
+    its spawn captured, so a nested spawn forwards through the
+    intermediate agent and lands in the main session's totals.
+    """
+    events = []
+    main = _make_session(events)
+    subagent = _make_subagent_session(main, events)
+    nested = _make_subagent_session(subagent, events)
+    nested.cost_sink = subagent._context_cost_sink()
+
+    assert main._context_cost_sink() == main.report_background_cost
+    assert subagent._context_cost_sink() == main.report_background_cost
+    assert nested._context_cost_sink() == main.report_background_cost
+
+    subagent.client = FakeChat(
+        [FakeMessage(content="done", tool_calls=None)],
+        prompt_tokens=1000,
+        cached_tokens=0,
+        cost=0.03,
+    )
+    subagent.run_turn("goal")
+    assert main._usage_totals["cost"] == 0.03
+
+
+def test_background_cost_reports_are_thread_safe():
+    """Foreign-thread forwards cannot tear the totals."""
+    events = []
+    parent = _make_session(events)
+    parent.client = FakeChat(
+        [FakeMessage(content="ok", tool_calls=None)],
+        prompt_tokens=50,
+        cached_tokens=0,
+        cost=0.0,
+    )
+    parent.run_turn("probe")
+
+    def report():
+        for _ in range(200):
+            parent.report_background_cost(0.001)
+
+    threads = [threading.Thread(target=report) for _ in range(8)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+
+    assert abs(parent._usage_totals["cost"] - 1.6) < 1e-9
+
+
 def main():
     run_suite(
         [
             test_main_loop_emits_usage_events,
             test_main_loop_pairs_the_estimate_with_real_usage,
             test_summarizer_requests_accumulate_without_emitting,
+            test_subagent_cost_bubbles_to_the_parent_per_request,
+            test_forwarded_cost_before_the_first_main_request_skips_the_emit,
+            test_nested_spawns_chain_their_cost_through_the_tree,
+            test_background_cost_reports_are_thread_safe,
             test_compaction_resets_the_estimate_correction,
             test_compaction_requests_run_at_low_effort_with_an_extended_timeout,
             test_manual_compact_elides_with_the_corrected_budget,

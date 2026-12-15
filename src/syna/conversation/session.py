@@ -83,8 +83,10 @@ from ..runtime import host_shell_is_legacy_powershell, is_unleashed, workspace_r
 from ..state import (
     ToolCancelled,
     get_container,
+    get_cost_sink,
     get_runtime_key,
     set_background_allegro,
+    set_cost_sink,
     set_runtime_key,
 )
 
@@ -946,8 +948,10 @@ class AgentSession:
         injection_filter=None,
         context_budget_tokens: int | None = None,
         runtime_key: object | None = None,
+        cost_sink=None,
     ):
         self.on_event = on_event or (lambda event: None)
+        self.cost_sink = cost_sink
         self.request_delay = request_delay
         self._base_request_delay = request_delay
         self.emit_tool_errors = emit_tool_errors
@@ -1011,6 +1015,11 @@ class AgentSession:
             "cached_tokens": 0,
             "cost": 0.0,
         }
+        # The totals are mutated by foreign threads once a subagent
+        # session forwards its spend, so every read-modify-write is locked.
+        self._usage_lock = threading.Lock()
+        self._last_context_tokens: int | None = None
+        self._last_context_window: int | None = None
         self.thinking_effort = load_thinking_effort()
         self.client = create_model_client()
         self.model = self._require_model()
@@ -1345,16 +1354,75 @@ class AgentSession:
         cached_tokens: int | None,
         cost: float | None = None,
     ):
-        """Accumulate per-response usage for the end-of-session summary."""
-        self._usage_totals["requests"] += 1
-        if prompt_tokens:
-            self._usage_totals["prompt_tokens"] += prompt_tokens
-        if cached_tokens:
-            self._usage_totals["cached_tokens"] += cached_tokens
-        if cost is not None:
-            self._usage_totals["cost"] += cost
-        if not self._usage_totals["requests"] % CACHE_SUMMARY_INTERVAL_REQUESTS:
+        """Accumulate per-response usage for the end-of-session summary.
+
+        Every recorded request lands here, including retried attempts.
+        When the endpoint reports a cost and the session has a parent to
+        report to (a subagent session's `cost_sink`), the cost also
+        bubbles up: a main session has no sink, so its own requests only
+        accumulate locally.
+        """
+        with self._usage_lock:
+            self._usage_totals["requests"] += 1
+            if prompt_tokens:
+                self._usage_totals["prompt_tokens"] += prompt_tokens
+            if cached_tokens:
+                self._usage_totals["cached_tokens"] += cached_tokens
+            if cost is not None:
+                self._usage_totals["cost"] += cost
+            requests = self._usage_totals["requests"]
+        if cost is not None and self.cost_sink is not None:
+            self.cost_sink(cost)
+        if not requests % CACHE_SUMMARY_INTERVAL_REQUESTS:
             self._log_cache_summary(reset=False)
+
+    def _usage_event(self) -> dict:
+        """Build one front-end usage event from the locked totals.
+
+        The token fields carry the last main-loop request's numbers: the
+        front-ends rebuild the whole chip from one event, so a
+        cost-only update must re-send them or the gauge would clear.
+        """
+        with self._usage_lock:
+            event = {
+                "type": "usage",
+                "context_tokens": self._last_context_tokens,
+                "context_window": self._last_context_window,
+                "cost": self._usage_totals["cost"],
+            }
+        allowance = load_go_allowance() if is_opencode_go() else None
+        if allowance is not None:
+            # Go bills allowance, not balance: within the limits cost is
+            # always 0, so the chip renders the binding meter instead.
+            event["allowance"] = allowance
+        return event
+
+    def report_background_cost(self, cost: float):
+        """Fold one background work item's spend into the session total.
+
+        Called from foreign threads through the context's cost sink: a
+        subagent session forwards every request's cost to its spawner,
+        and a nested spawn chains through, so the main session's totals
+        and chip carry the whole agent tree's economic cost. The totals
+        update and the emitted event's cost read are one locked step, so
+        a concurrent main-loop request can never emit a torn total.
+        """
+        with self._usage_lock:
+            self._usage_totals["cost"] += cost
+            reportable = self._last_context_tokens is not None
+        if reportable:
+            self._emit(self._usage_event())
+
+    def _context_cost_sink(self):
+        """The cost sink spawns made during this session's turns report to.
+
+        A main session receives child spend into its own totals; a
+        subagent session passes it through to its spawner, so a nested
+        spawn's cost bubbles up the agent tree. Captured per spawn by
+        the background layer, so the chain is built once per spawn and
+        needs no depth-aware logic.
+        """
+        return self.cost_sink or self.report_background_cost
 
     def _record_main_usage(
         self,
@@ -1367,7 +1435,10 @@ class AgentSession:
         Only main turn-loop requests report: the summarizer's and
         subagents' prompt sizes are not the conversation's context, so
         flashing them would misstate the context use. Their cost still
-        accumulates silently into the session total.
+        accumulates into the session total — the summarizer directly
+        through `_record_usage`, subagents by forwarding their
+        per-request cost up the agent tree through the context's cost
+        sink.
 
         This is also where the token-estimate correction is fed: the
         request that just returned was paired with a raw character-count
@@ -1376,18 +1447,10 @@ class AgentSession:
         """
         self._update_estimate_correction(prompt_tokens)
         self._record_usage(prompt_tokens, cached_tokens, cost)
-        event = {
-            "type": "usage",
-            "context_tokens": prompt_tokens,
-            "context_window": resolved_context_window_for(self.model),
-            "cost": self._usage_totals["cost"],
-        }
-        allowance = load_go_allowance() if is_opencode_go() else None
-        if allowance is not None:
-            # Go bills allowance, not balance: within the limits cost is
-            # always 0, so the chip renders the binding meter instead.
-            event["allowance"] = allowance
-        self._emit(event)
+        with self._usage_lock:
+            self._last_context_tokens = prompt_tokens
+            self._last_context_window = resolved_context_window_for(self.model)
+        self._emit(self._usage_event())
 
     def _update_estimate_correction(self, prompt_tokens: int | None):
         """Re-derive the estimator correction from the request that returned.
@@ -1428,7 +1491,15 @@ class AgentSession:
         request prefix. Runs periodically (without resetting the
         accumulating totals) and at session close (resetting them).
         """
-        totals = self._usage_totals
+        with self._usage_lock:
+            totals = dict(self._usage_totals)
+            if reset:
+                self._usage_totals = {
+                    "requests": 0,
+                    "prompt_tokens": 0,
+                    "cached_tokens": 0,
+                    "cost": 0.0,
+                }
         if not totals["requests"]:
             return
         prompt = totals["prompt_tokens"]
@@ -1442,13 +1513,6 @@ class AgentSession:
             ratio,
             totals["cost"],
         )
-        if reset:
-            self._usage_totals = {
-                "requests": 0,
-                "prompt_tokens": 0,
-                "cached_tokens": 0,
-                "cost": 0.0,
-            }
 
     def notify_file_upload(self, file_name: str, file_path: str):
         """Record a user file upload in the conversation history.
@@ -1663,10 +1727,13 @@ class AgentSession:
         set_context_window_tokens(resolved_context_window_for(self.model))
         previous_runtime_key = get_runtime_key()
         set_runtime_key(self.runtime_key)
+        previous_cost_sink = get_cost_sink()
+        set_cost_sink(self._context_cost_sink())
         try:
             self._run_turn_loop(user_text, rewind)
         finally:
             set_runtime_key(previous_runtime_key)
+            set_cost_sink(previous_cost_sink)
             set_timeout_scale(None)
             set_background_allegro(None)
 

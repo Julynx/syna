@@ -44,6 +44,7 @@ from ..state import (
     get_background_level,
     get_background_record,
     get_container,
+    get_cost_sink,
     get_runtime_key,
     register_container,
     set_background_allegro,
@@ -113,6 +114,7 @@ class SubagentRecord:
     last_wait_ended_at: float | None = None
     runtime_key: object | None = None
     responder: object | None = None
+    cost_sink: object | None = None
 
 
 def subagent_runtime_cap_s(record: SubagentRecord) -> int:
@@ -237,6 +239,7 @@ def spawn_subagent(
         dump_host_path=get_session_dump_path(f"subagent-{subagent_id}"),
         runtime_key=runtime_key,
         responder=_tagged_responder(get_responder(), subagent_id),
+        cost_sink=get_cost_sink(),
     )
     with registry.lock:
         registry.subagents[subagent_id] = record
@@ -275,6 +278,7 @@ def _default_session_factory(record: SubagentRecord, registry: PodRegistry):
         injection_filter=_injection_filter(registry),
         context_budget_tokens=resolve_context_budget(model),
         runtime_key=record.runtime_key,
+        cost_sink=record.cost_sink,
     )
 
 
