@@ -1276,8 +1276,13 @@ task finishes before exit). Every command handler runs under a guard, so
 a failing pod call reports an error instead of killing the loop. Worker
 output flows through an injected printer,
 keeping the state machine testable without a console. `ask.py` renders
-each `usage` event as a dim `  + · 7k/1M ctx · $0.0003` line (just
-`7k ctx` while the models fetch is unknown), giving the
+`usage` events into a sticky bottom toolbar on the prompt session (just
+above the input line: `7k/1M ctx · $0.0003`, `7k ctx` while the models
+fetch is unknown, and on Go the allowance meter replaces the dollar
+segment like the web chip) that every event redraws in place through
+`UsageBarState` and a thread-safe `Application.invalidate` — a turn's
+requests and subagent cost forwards update one line instead of
+scrolling per-request usage lines through the transcript, giving the
 terminal the same per-response context and session-cost feedback the
 web UI's top-bar chip shows.
 
@@ -2424,7 +2429,9 @@ drops are ignored.
   the balance is billed again, so a non-zero cost keeps its dollar
   segment beside the meter.
   The chip is fed by
-  `usage` events (one per main turn-loop request) that keep exactly
+  `usage` events (one per main turn-loop request, plus one per
+  forwarded subagent request cost — see
+  [Subagent cost bubbling](#6-the-agent-loop)) that keep exactly
   one replace-in-place entry in the server's replayed event log: a
   reloaded or reopened page restores the chip with the session's
   latest numbers while the server session still exists, and a new
