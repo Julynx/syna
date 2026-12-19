@@ -1419,11 +1419,13 @@ mixed endings keeps every unchanged line's original ending while lines
 produced by an edit inherit the ending of the line they replace or
 follow (a `replace_string` span adopts its first line's ending).
 Edit operations are
-validated before the file is touched: non-dict or multi-key
-operations, non-object payloads, missing required keys, unknown operation
+validated before the file is touched: each operation must be an object
+with exactly the keys `name` and `args` (`{"name": <type>, "args":
+<payload>}`), with non-dict operations, non-object args, missing required
+keys, unknown operation
 types, out-of-bounds line numbers, invalid ranges, overlapping edit
 ranges, a `replace_string` whose `old_string` matches zero or
-several times, and a `create` on an existing path all raise clean
+several times, and a `create` on an existing path all raising clean
 `ValueError`s instead of leaking internal
 `TypeError`s. `replace_string` swaps the one exact occurrence of a text
 snippet (the safer anchor for small edits in files that may have
@@ -1437,7 +1439,10 @@ shell. A successful edit
 returns a unified diff of the applied change, bounded to a head-and-tail
 view at `DIFF_MAX_CHARS` (2000), empty when the file is unchanged, so the
 model can confirm an edit landed without spending a follow-up `read_file`
-(a live session showed exactly that wasteful re-read pattern). Reads
+(a live session showed exactly that wasteful re-read pattern). All line
+operations in one call are collected against the file the call started
+with and applied together, so combined operations use one numbering and
+never need mid-call recalculation. Reads
 default to the first 1000 lines (`start` and `limit` narrow them) and
 open with a `[N lines]` header stating the file's total, so the model
 sizes a follow-up window without re-reading or counting.

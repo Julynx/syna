@@ -22,10 +22,11 @@ def test_mixed_endings_survive_a_line_replace():
         path,
         [
             {
-                "replace": {
+                "name": "replace",
+                "args": {
                     "line_num_or_range": [2, 2],
                     "replace_with_lines": ["BETA"],
-                }
+                },
             }
         ],
     )
@@ -39,10 +40,11 @@ def test_mixed_endings_survive_a_string_replace_spanning_lines():
         path,
         [
             {
-                "replace_string": {
+                "name": "replace_string",
+                "args": {
                     "old_string": "alpha\nbeta\ngamma",
                     "new_string": "alpha\nBETA\ngamma",
-                }
+                },
             }
         ],
     )
@@ -58,10 +60,11 @@ def test_uniform_crlf_file_stays_uniform():
         path,
         [
             {
-                "replace_string": {
+                "name": "replace_string",
+                "args": {
                     "old_string": "one\r\ntwo\r\nthree",
                     "new_string": "ONE\r\nTWO\r\nTHREE",
-                }
+                },
             }
         ],
     )
@@ -73,7 +76,12 @@ def test_uniform_lf_file_stays_uniform():
     path.write_bytes(b"one\ntwo\nthree\n")
     edit_file(
         path,
-        [{"insert_above": {"line_num": 2, "insert_lines": ["inserted"]}}],
+        [
+            {
+                "name": "insert_above",
+                "args": {"line_num": 2, "insert_lines": ["inserted"]},
+            }
+        ],
     )
     assert path.read_bytes() == b"one\ninserted\ntwo\nthree\n"
 
@@ -83,21 +91,26 @@ def test_inserted_lines_inherit_the_line_above():
     path.write_bytes(b"alpha\nbeta\r\ngamma\n")
     edit_file(
         path,
-        [{"insert_above": {"line_num": 3, "insert_lines": ["ins-a", "ins-b"]}}],
+        [
+            {
+                "name": "insert_above",
+                "args": {"line_num": 3, "insert_lines": ["ins-a", "ins-b"]},
+            }
+        ],
     )
     assert path.read_bytes() == b"alpha\nbeta\r\nins-a\r\nins-b\r\ngamma\n"
 
 
 def test_create_writes_lines_with_trailing_newline():
     path = _temp_path("created.txt")
-    diff = edit_file(path, [{"create": {"lines": ["first", "second"]}}])
+    diff = edit_file(path, [{"name": "create", "args": {"lines": ["first", "second"]}}])
     assert diff == ""
     assert path.read_bytes() == b"first\nsecond\n"
 
 
 def test_create_with_empty_lines_writes_an_empty_file():
     path = _temp_path("empty_created.txt")
-    edit_file(path, [{"create": {"lines": []}}])
+    edit_file(path, [{"name": "create", "args": {"lines": []}}])
     assert path.read_bytes() == b""
 
 
@@ -105,7 +118,7 @@ def test_create_rejects_an_existing_file():
     path = _temp_path("existing.txt")
     path.write_text("data", encoding="utf-8")
     try:
-        edit_file(path, [{"create": {"lines": ["x"]}}])
+        edit_file(path, [{"name": "create", "args": {"lines": ["x"]}}])
     except ValueError as exc:
         assert "already exists" in str(exc)
     else:
@@ -116,7 +129,7 @@ def test_create_rejects_an_existing_file():
 def test_create_rejects_a_missing_parent_directory():
     path = _temp_path("placeholder") / "missing-dir" / "file.txt"
     try:
-        edit_file(path, [{"create": {"lines": ["x"]}}])
+        edit_file(path, [{"name": "create", "args": {"lines": ["x"]}}])
     except ValueError as exc:
         assert "parent directory" in str(exc)
     else:
@@ -128,7 +141,7 @@ def test_non_create_operations_require_an_existing_file():
     try:
         edit_file(
             path,
-            [{"insert_above": {"line_num": 1, "insert_lines": ["x"]}}],
+            [{"name": "insert_above", "args": {"line_num": 1, "insert_lines": ["x"]}}],
         )
     except FileNotFoundError:
         pass
@@ -143,8 +156,11 @@ def test_create_inside_a_mixed_operation_list_is_rejected():
         edit_file(
             path,
             [
-                {"create": {"lines": ["x"]}},
-                {"insert_above": {"line_num": 1, "insert_lines": ["y"]}},
+                {"name": "create", "args": {"lines": ["x"]}},
+                {
+                    "name": "insert_above",
+                    "args": {"line_num": 1, "insert_lines": ["y"]},
+                },
             ],
         )
     except ValueError as exc:
@@ -157,9 +173,17 @@ def test_create_inside_a_mixed_operation_list_is_rejected():
 
 
 def test_is_create_only():
-    assert is_create_only([{"create": {"lines": ["a"]}}])
-    assert not is_create_only([{"create": {"lines": ["a"]}}, {"create": {"lines": []}}])
-    assert not is_create_only([{"insert_above": {"line_num": 1, "insert_lines": []}}])
+    assert is_create_only([{"name": "create", "args": {"lines": ["a"]}}])
+    assert not is_create_only(
+        [
+            {"name": "create", "args": {"lines": ["a"]}},
+            {"name": "create", "args": {"lines": []}},
+        ]
+    )
+    assert not is_create_only(
+        [{"name": "insert_above", "args": {"line_num": 1, "insert_lines": []}}]
+    )
+    assert not is_create_only([{"name": "create"}])
     assert not is_create_only("not a list")
 
 
@@ -170,10 +194,8 @@ def test_string_replace_adding_lines_in_a_crlf_file():
         path,
         [
             {
-                "replace_string": {
-                    "old_string": "two",
-                    "new_string": "two\nextra",
-                }
+                "name": "replace_string",
+                "args": {"old_string": "two", "new_string": "two\nextra"},
             }
         ],
     )

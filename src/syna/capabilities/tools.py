@@ -514,17 +514,32 @@ def read_file(file_path: str, start: int = 1, limit: int = 1000):
 
 def edit_file(file_path: str, operations: list[dict]):
     """
-    Edit a text file by inclusive line number or range, or by exact string replacement. Prefer this to `sed` or whole-file rewrites; use exact replacement for small edits.
+    Edit a text file by inclusive line number or range, or by exact string replacement.
+    Prefer this to `sed` or whole-file rewrites; use exact replacement for small edits.
 
     - `file_path` (string, required): Absolute path in the pod.
-    - `operations` (list, required): One or more operations; each wraps its payload under its type, e.g. {"replace_string": {"old_string": "...", "new_string": "..."}}:
-      - `{"create": {"lines": ["...", "..."]}}`: creates the file.
-      - `{"insert_above": {"line_num": 3, "insert_lines": ["...", "..."]}}`
-      - `{"replace": {"line_num_or_range": [45, 47], "replace_with_lines": ["...", "..."]}}`
-      - `{"delete": {"line_num_or_range": [45, 47]}}`
-      - `{"replace_string": {"old_string": "...", "new_string": "..."}}`: replace exactly one occurrence of `old_string` with `new_string`; fail if the match is absent or ambiguous.
+    - `operations` (list, required): A list containing one or more of:
+      - `{"name": "create", "args": {"lines": ["...", "..."]}}`: creates the file.
+      - `{"name": "insert_above", "args": {"line_num": 3, "insert_lines": ["...", "..."]}}`
+      - `{"name": "replace", "args": {"line_num_or_range": [45, 47], "replace_with_lines": ["...", "..."]}}`
+      - `{"name": "delete", "args": {"line_num_or_range": [45, 47]}}`
+      - `{"name": "replace_string", "args": {"old_string": "...", "new_string": "..."}}`: replaces exactly one occurrence of `old_string` with `new_string`; fails if the match is absent or ambiguous.
 
-    Line numbers refer to the file before the call, so operations can be combined without recalculation. Preserve indentation. The result includes a diff; re-read affected lines before another line-based edit because numbering may have shifted.
+    Example:
+    edit_file(
+        file_path="/workspace/file.txt",
+        operations=[
+            {"name": "delete", "args": {"line_num_or_range": [10, 13]}},
+            {"name": "insert_above", "args": {"line_num": 3, "insert_lines": ["def test():", "  return 0"]}},
+            {"name": "replace", "args": {"line_num_or_range": [4, 6], "replace_with_lines": ["a = test()", "print(a)"]}}
+        ]
+    )
+
+    Line numbers are 1-based, ranges inclusive. All line numbers refer to the file
+    before the call, and all operations in a call are applied together: do not adjust
+    for shifts caused by other operations in the same call.
+    After the call runs, line numbers may have changed. On success, this tool returns a
+    diff to help you visualize the new state of the file.
     """
     if is_unleashed():
         host_path = resolve_workspace_path(file_path)

@@ -28,24 +28,17 @@ def _expect_value_error(operations, fragment):
     assert path.read_text(encoding="utf-8") == SAMPLE
 
 
-def _value_error_message(operations) -> str:
-    try:
-        edit_file(_make_file(), operations)
-    except ValueError as exc:
-        return str(exc)
-    raise AssertionError(f"expected ValueError for {operations!r}")
-
-
 def test_valid_edit_still_applies():
     path = _make_file()
     edit_file(
         path,
         [
             {
-                "replace": {
+                "name": "replace",
+                "args": {
                     "line_num_or_range": [2, 2],
                     "replace_with_lines": ["LINE TWO"],
-                }
+                },
             }
         ],
     )
@@ -58,12 +51,16 @@ def test_valid_combined_operations_still_apply():
     edit_file(
         path,
         [
-            {"insert_above": {"line_num": 1, "insert_lines": ["header"]}},
             {
-                "replace": {
+                "name": "insert_above",
+                "args": {"line_num": 1, "insert_lines": ["header"]},
+            },
+            {
+                "name": "replace",
+                "args": {
                     "line_num_or_range": [3, 3],
                     "replace_with_lines": ["LINE THREE"],
-                }
+                },
             },
         ],
     )
@@ -73,48 +70,51 @@ def test_valid_combined_operations_still_apply():
     print("PASS combined operations apply")
 
 
-def test_null_payload_raises_clean_value_error():
-    _expect_value_error([{"replace": None}], "must be an object")
-    print("PASS null payload raises clean ValueError (was TypeError)")
+def test_null_args_raises_clean_value_error():
+    _expect_value_error([{"name": "replace", "args": None}], "must be an object")
+    print("PASS null args raise clean ValueError (was TypeError)")
 
 
 def test_non_dict_operation_raises_clean_value_error():
-    _expect_value_error([["replace", {}]], "exactly one key")
+    _expect_value_error([["replace", {}]], "exactly the keys")
     print("PASS non-dict operation raises clean ValueError")
 
 
 def test_multi_key_operation_raises_clean_value_error():
-    _expect_value_error([{"replace": {}, "delete": {}}], "exactly one key")
+    _expect_value_error([{"replace": {}, "delete": {}}], "exactly the keys")
     print("PASS multi-key operation raises clean ValueError")
 
 
-def test_flat_payload_error_shows_the_wrapping():
-    """The flat-payload slip gets the nesting example, not the generic text.
+def test_wrapped_shape_is_rejected():
+    """The old {"type": {payload}} envelope is gone; the shape error teaches.
+
+    The wrapped one-key shape caused 16 multi-key malformations in one
+    production log; the clean break means that shape is now an error,
+    not a tolerated alias.
+    """
+    _expect_value_error(
+        [{"replace": {"line_num_or_range": [1, 1]}}],
+        "exactly the keys 'name' and 'args'",
+    )
+    print("PASS the old wrapped shape is rejected with the shape error")
+
+
+def test_flat_payload_error_shows_the_shape():
+    """The flat-payload slip gets the name/args example, with a capped echo.
 
     GLM-5.3-Flash produced `{"old_string": ..., "new_string": ...}` on 12
     of 52 edit calls in one production session; the error must show the
-    correct shape, and only for this condition.
+    correct shape.
     """
     _expect_value_error(
         [{"old_string": "a", "new_string": "b"}],
-        "wraps its payload under the operation type",
+        "exactly the keys 'name' and 'args'",
     )
     _expect_value_error(
         [{"old_string": "a", "new_string": "b"}],
-        '"replace_string": {"old_string": "...", "new_string": "..."}',
+        '{"name": "replace_string", "args": {"old_string": "...", "new_string": "..."}}',
     )
-    print("PASS flat payload error shows the wrapping example")
-
-
-def test_flat_payload_error_is_the_only_example_bearing_case():
-    """Known-type keys and non-dicts keep the plain wording."""
-    _expect_value_error([{"replace": {}, "delete": {}}], "exactly one key")
-    _expect_value_error(
-        [{"replace": {}, "delete": {}}], "got {'replace': {}, 'delete': {}}"
-    )
-    _expect_value_error([["replace", {}]], "exactly one key")
-    assert "wraps its payload" not in _value_error_message([[42]])
-    print("PASS the example appears only for the flat-payload case")
+    print("PASS flat payload error shows the shape example")
 
 
 def test_flat_payload_error_echo_is_capped():
@@ -131,14 +131,19 @@ def test_flat_payload_error_echo_is_capped():
 
 def test_missing_required_key_raises_clean_value_error():
     _expect_value_error(
-        [{"replace": {"line_num_or_range": [1, 1]}}], "missing required key"
+        [{"name": "replace", "args": {"line_num_or_range": [1, 1]}}],
+        "missing required key",
     )
-    _expect_value_error([{"insert_above": {"line_num": 1}}], "missing required key")
-    print("PASS missing payload keys raise clean ValueError")
+    _expect_value_error(
+        [{"name": "insert_above", "args": {"line_num": 1}}], "missing required key"
+    )
+    print("PASS missing args keys raise clean ValueError")
 
 
 def test_unknown_operation_type_raises_clean_value_error():
-    _expect_value_error([{"frobnicate": {}}], "Unknown edit operation type")
+    _expect_value_error(
+        [{"name": "frobnicate", "args": {}}], "Unknown edit operation type"
+    )
     print("PASS unknown operation type raises clean ValueError")
 
 
@@ -149,10 +154,11 @@ def test_crlf_newline_style_is_preserved():
         path,
         [
             {
-                "replace": {
+                "name": "replace",
+                "args": {
                     "line_num_or_range": [2, 2],
                     "replace_with_lines": ["LINE TWO"],
-                }
+                },
             }
         ],
     )
@@ -170,10 +176,11 @@ def test_missing_trailing_newline_is_preserved():
         path,
         [
             {
-                "replace": {
+                "name": "replace",
+                "args": {
                     "line_num_or_range": [1, 1],
                     "replace_with_lines": ["LINE ONE"],
-                }
+                },
             }
         ],
     )
@@ -190,10 +197,11 @@ def test_non_utf8_bytes_survive_an_unrelated_edit():
         path,
         [
             {
-                "replace": {
+                "name": "replace",
+                "args": {
                     "line_num_or_range": [3, 3],
                     "replace_with_lines": ["LINE THREE"],
-                }
+                },
             }
         ],
     )
@@ -242,7 +250,12 @@ def test_replace_string_swaps_the_unique_match():
     path = _make_file()
     edit_file(
         path,
-        [{"replace_string": {"old_string": "line two", "new_string": "LINE TWO"}}],
+        [
+            {
+                "name": "replace_string",
+                "args": {"old_string": "line two", "new_string": "LINE TWO"},
+            }
+        ],
     )
     assert path.read_text(encoding="utf-8") == "line one\nLINE TWO\nline three\n"
     print("PASS replace_string swaps the unique match")
@@ -250,11 +263,21 @@ def test_replace_string_swaps_the_unique_match():
 
 def test_replace_string_requires_exactly_one_match():
     _expect_value_error(
-        [{"replace_string": {"old_string": "line", "new_string": "text"}}],
+        [
+            {
+                "name": "replace_string",
+                "args": {"old_string": "line", "new_string": "text"},
+            }
+        ],
         "found 3 matches",
     )
     _expect_value_error(
-        [{"replace_string": {"old_string": "absent text", "new_string": "x"}}],
+        [
+            {
+                "name": "replace_string",
+                "args": {"old_string": "absent text", "new_string": "x"},
+            }
+        ],
         "found 0 matches",
     )
     path = _make_file()
@@ -269,12 +292,16 @@ def test_replace_string_sees_the_result_of_line_operations():
     edit_file(
         path,
         [
-            {"insert_above": {"line_num": 4, "insert_lines": ["unique tail line"]}},
             {
-                "replace_string": {
+                "name": "insert_above",
+                "args": {"line_num": 4, "insert_lines": ["unique tail line"]},
+            },
+            {
+                "name": "replace_string",
+                "args": {
                     "old_string": "unique tail line",
                     "new_string": "unique tail line, edited",
-                }
+                },
             },
         ],
     )
@@ -290,10 +317,11 @@ def test_edit_file_returns_unified_diff():
         path,
         [
             {
-                "replace": {
+                "name": "replace",
+                "args": {
                     "line_num_or_range": [2, 2],
                     "replace_with_lines": ["LINE TWO"],
-                }
+                },
             }
         ],
     )
@@ -310,10 +338,8 @@ def test_noop_replace_string_returns_empty_diff():
         path,
         [
             {
-                "replace_string": {
-                    "old_string": "line two",
-                    "new_string": "line two",
-                }
+                "name": "replace_string",
+                "args": {"old_string": "line two", "new_string": "line two"},
             }
         ],
     )
@@ -325,7 +351,9 @@ def test_noop_replace_string_returns_empty_diff():
 def test_large_diff_is_bounded_head_and_tail():
     path = Path(tempfile.mkdtemp(prefix="syna-editor-test-"), "large.txt")
     path.write_text("".join(f"keep {i}\n" for i in range(1, 1001)), encoding="utf-8")
-    diff = edit_file(path, [{"delete": {"line_num_or_range": [3, 998]}}])
+    diff = edit_file(
+        path, [{"name": "delete", "args": {"line_num_or_range": [3, 998]}}]
+    )
     assert "[... " in diff and "characters omitted ...]" in diff, diff[-200:]
     assert diff.startswith("--- before"), diff[:60]
     assert "-keep 3" in diff, diff[:200]
@@ -340,10 +368,8 @@ def test_replace_string_change_appears_in_diff():
         path,
         [
             {
-                "replace_string": {
-                    "old_string": "line two",
-                    "new_string": "LINE TWO",
-                }
+                "name": "replace_string",
+                "args": {"old_string": "line two", "new_string": "LINE TWO"},
             }
         ],
     )
@@ -358,16 +384,15 @@ def test_combined_diff_includes_line_and_string_operations():
         path,
         [
             {
-                "replace": {
+                "name": "replace",
+                "args": {
                     "line_num_or_range": [1, 1],
                     "replace_with_lines": ["ONE"],
-                }
+                },
             },
             {
-                "replace_string": {
-                    "old_string": "line three",
-                    "new_string": "LINE THREE",
-                }
+                "name": "replace_string",
+                "args": {"old_string": "line three", "new_string": "LINE THREE"},
             },
         ],
     )
@@ -384,11 +409,11 @@ def main():
     test_combined_diff_includes_line_and_string_operations()
     test_noop_replace_string_returns_empty_diff()
     test_large_diff_is_bounded_head_and_tail()
-    test_null_payload_raises_clean_value_error()
+    test_null_args_raises_clean_value_error()
     test_non_dict_operation_raises_clean_value_error()
     test_multi_key_operation_raises_clean_value_error()
-    test_flat_payload_error_shows_the_wrapping()
-    test_flat_payload_error_is_the_only_example_bearing_case()
+    test_wrapped_shape_is_rejected()
+    test_flat_payload_error_shows_the_shape()
     test_flat_payload_error_echo_is_capped()
     test_missing_required_key_raises_clean_value_error()
     test_unknown_operation_type_raises_clean_value_error()

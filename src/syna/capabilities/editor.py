@@ -91,16 +91,17 @@ def is_create_only(operations) -> bool:
         isinstance(operations, list)
         and len(operations) == 1
         and isinstance(operations[0], dict)
-        and set(operations[0].keys()) == {"create"}
+        and set(operations[0]) == {"name", "args"}
+        and operations[0].get("name") == "create"
     )
 
 
 def _create_file(file_path, data) -> None:
-    """Create a new file from a `create` operation payload."""
+    """Create a new file from a `create` operation's args."""
     lines = data.get("lines")
     if not isinstance(lines, list) or not all(isinstance(line, str) for line in lines):
         raise ValueError(
-            'create payload must be {"lines": ["...", ...]} with a list of strings;'
+            'create args must be {"lines": ["...", ...]} with a list of strings;'
             f" got {data!r}"
         )
     content = "\n".join(lines) + "\n" if lines else ""
@@ -134,12 +135,13 @@ def _short_repr(value, limit: int = 120) -> str:
 
 def edit_file(file_path, operations: list[dict]):
     """
-    operations is a list of dicts, each one of:
-        {"create": {"lines": ["...", "..."]}}   # only op allowed; file must not exist
-        {"insert_above": {"line_num": 3, "insert_lines": ["..."]}}
-        {"replace": {"line_num_or_range": [45, 47], "replace_with_lines": ["..."]}}
-        {"delete": {"line_num_or_range": [45, 47]}}   # ranges are inclusive
-        {"replace_string": {"old_string": "...", "new_string": "..."}}
+    operations is a list of dicts, each of the shape
+    {"name": <type>, "args": <payload>} with one of:
+        {"name": "create", "args": {"lines": ["...", "..."]}}   # only op allowed; file must not exist
+        {"name": "insert_above", "args": {"line_num": 3, "insert_lines": ["..."]}}
+        {"name": "replace", "args": {"line_num_or_range": [45, 47], "replace_with_lines": ["..."]}}
+        {"name": "delete", "args": {"line_num_or_range": [45, 47]}}   # ranges are inclusive
+        {"name": "replace_string", "args": {"old_string": "...", "new_string": "..."}}
     Line numbers are 1-based, refer to the ORIGINAL file, and count lines
     the same way `grep -n` does. `replace_string` swaps the one exact
     occurrence of old_string for new_string and fails unless old_string
@@ -169,7 +171,7 @@ def edit_file(file_path, operations: list[dict]):
                 "create operation requires a path that does not exist;"
                 " the file already exists, use edit operations instead"
             )
-        _create_file(path, operations[0]["create"])
+        _create_file(path, operations[0]["args"])
         return ""
 
     inserts: dict[int, list[str]] = {}
@@ -202,40 +204,32 @@ def edit_file(file_path, operations: list[dict]):
         return start, end
 
     def _parse_operation(operation) -> tuple[str, dict]:
-        if not isinstance(operation, dict) or len(operation) != 1:
-            got = _short_repr(operation)
-            if (
-                isinstance(operation, dict)
-                and len(operation) != 1
-                and not any(key in required_keys for key in operation)
-            ):
-                # No operation type in sight: the usual slip is the payload
-                # written without its wrapper. Show the nesting; the echo is
-                # capped so a huge payload never floods the error.
-                raise ValueError(
-                    "Each edit operation wraps its payload under the"
-                    f" operation type ({operation_types}), e.g."
-                    ' {"replace_string": {"old_string": "...",'
-                    ' "new_string": "..."}};'
-                    f" got {got}"
-                )
+        got = _short_repr(operation)
+        if not isinstance(operation, dict) or set(operation) != {"name", "args"}:
+            # The shape slip is the common one; the message always carries
+            # an example, and the echo is capped so a huge payload never
+            # floods the error.
             raise ValueError(
-                "Each edit operation must be an object with exactly one key"
-                f" ({operation_types}); got {got}"
+                "Each edit operation must be an object with exactly the"
+                f" keys 'name' and 'args' ({operation_types}), e.g."
+                ' {"name": "replace_string", "args": {"old_string":'
+                ' "...", "new_string": "..."}};'
+                f" got {got}"
             )
-        op_type, data = next(iter(operation.items()))
-        if op_type not in required_keys:
-            raise ValueError(f"Unknown edit operation type: {op_type!r}")
-        if not isinstance(data, dict):
+        op_type = operation["name"]
+        if not isinstance(op_type, str) or op_type not in required_keys:
             # The ValueError contract for edit operations is pinned by
             # tests and surfaces as a tool error result, not a crash.
+            raise ValueError(f"Unknown edit operation type: {op_type!r}")
+        data = operation["args"]
+        if not isinstance(data, dict):
             raise ValueError(  # noqa: TRY004
-                f"The payload for '{op_type}' must be an object; got {data!r}"
+                f"The args for '{op_type}' must be an object; got {data!r}"
             )
         missing = [key for key in required_keys[op_type] if key not in data]
         if missing:
             raise ValueError(
-                f"The payload for '{op_type}' is missing required"
+                f"The args for '{op_type}' are missing required"
                 f" key(s): {', '.join(missing)}"
             )
         return op_type, data

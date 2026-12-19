@@ -151,6 +151,97 @@ def test_lone_think_is_recorded():
     assert len(outcome.think_signatures) == 1
 
 
+def test_edit_file_replaces_lines_through_the_pod():
+    """edit_file with the name/args wire shape edits a real pod file."""
+    outcome, _ = _parse(
+        [
+            _call(
+                "call_e0",
+                "execute_command",
+                command="printf 'one\\ntwo\\nthree\\n' > /workspace/edit_target.txt",
+            ),
+            _call(
+                "call_e1",
+                "edit_file",
+                file_path="/workspace/edit_target.txt",
+                operations=[
+                    {
+                        "name": "replace",
+                        "args": {
+                            "line_num_or_range": [2, 2],
+                            "replace_with_lines": ["TWO"],
+                        },
+                    }
+                ],
+            ),
+        ]
+    )
+    assert outcome.outputs[0]["status"] == "ok", outcome.outputs
+    entry = outcome.outputs[1]
+    assert entry["status"] == "ok", entry
+    assert "-two" in entry["output"] and "+TWO" in entry["output"], entry
+    content = get_registered_container().exec(
+        ["bash", "-c", "cat /workspace/edit_target.txt"]
+    )
+    assert content.strip() == "one\nTWO\nthree", content
+
+
+def test_edit_file_string_replace_through_the_pod():
+    """A replace_string operation lands through the real pod round-trip."""
+    outcome, _ = _parse(
+        [
+            _call(
+                "call_s0",
+                "execute_command",
+                command="printf 'alpha\\nbeta\\n' > /workspace/string_target.txt",
+            ),
+            _call(
+                "call_s1",
+                "edit_file",
+                file_path="/workspace/string_target.txt",
+                operations=[
+                    {
+                        "name": "replace_string",
+                        "args": {"old_string": "beta", "new_string": "BETA"},
+                    }
+                ],
+            ),
+        ]
+    )
+    entry = outcome.outputs[1]
+    assert entry["status"] == "ok", entry
+    assert "-beta" in entry["output"] and "+BETA" in entry["output"], entry
+    content = get_registered_container().exec(
+        ["bash", "-c", "cat /workspace/string_target.txt"]
+    )
+    assert content.strip() == "alpha\nBETA", content
+
+
+def test_edit_file_create_only_writes_a_new_pod_file():
+    """The create-only branch skips the copy-down and writes straight out."""
+    outcome, _ = _parse(
+        [
+            _call(
+                "call_c0",
+                "execute_command",
+                command="rm -f /workspace/created_by_edit.txt",
+            ),
+            _call(
+                "call_c1",
+                "edit_file",
+                file_path="/workspace/created_by_edit.txt",
+                operations=[{"name": "create", "args": {"lines": ["alpha", "beta"]}}],
+            ),
+        ]
+    )
+    entry = outcome.outputs[1]
+    assert entry["status"] == "ok", entry
+    content = get_registered_container().exec(
+        ["bash", "-c", "cat /workspace/created_by_edit.txt"]
+    )
+    assert content == "alpha\nbeta\n", content
+
+
 def e2e_main():
     global _container
     try:
@@ -167,6 +258,9 @@ def e2e_main():
                 test_cleaned_to_empty_output_names_the_exit_code,
                 test_worker_thread_budget_bounds_a_real_pod_command,
                 test_read_file_elides_line_aware_and_persists,
+                test_edit_file_replaces_lines_through_the_pod,
+                test_edit_file_string_replace_through_the_pod,
+                test_edit_file_create_only_writes_a_new_pod_file,
                 test_lone_think_is_recorded,
             ]
         )
