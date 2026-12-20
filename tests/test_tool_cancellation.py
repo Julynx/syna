@@ -200,6 +200,171 @@ def test_parse_reports_a_stopped_call_as_timeout(monkeypatch):
     assert "nothing is running in the background" in row["output"], row["output"]
 
 
+def test_turn_cancel_stops_a_cooperative_tool_within_grace(monkeypatch):
+    from syna.capabilities.verification import (
+        pop_turn_cancel_event,
+        set_turn_cancel_event,
+    )
+
+    turn_cancel = threading.Event()
+    started = threading.Event()
+    worker_stopped = threading.Event()
+
+    def cooperative():
+        event = get_cancel_event()
+        assert event is not None
+        started.set()
+        if event.wait(2.0):
+            worker_stopped.set()
+            raise ToolCancelled("stopped")
+        return "too late"
+
+    _register_tool(monkeypatch, cooperative)
+    set_turn_cancel_event(turn_cancel)
+    timer = threading.Timer(0.05, turn_cancel.set)
+    timer.start()
+    began = time.monotonic()
+    try:
+        try:
+            parse.execute_tool_with_timeout(SLOW_TOOL, {}, 30.0)
+        except ToolCancelled:
+            pass
+        else:
+            raise AssertionError("turn cancellation must raise ToolCancelled")
+    finally:
+        timer.cancel()
+        pop_turn_cancel_event()
+    assert started.is_set()
+    assert worker_stopped.wait(1.0), "the tool's own cancel event must fire"
+    assert time.monotonic() - began < 2.0, "stop must not wait for the 30s deadline"
+
+
+def test_turn_cancel_detaches_a_hung_tool_after_the_grace(monkeypatch):
+    from syna.capabilities.verification import (
+        pop_turn_cancel_event,
+        set_turn_cancel_event,
+    )
+
+    monkeypatch.setattr(parse, "load_max_cancel_wait_s", lambda: 0.05)
+    release = threading.Event()
+    done = threading.Event()
+    turn_cancel = threading.Event()
+
+    def hung():
+        release.wait(5.0)
+        done.set()
+        return "lost result"
+
+    _register_tool(monkeypatch, hung)
+    set_turn_cancel_event(turn_cancel)
+    timer = threading.Timer(0.05, turn_cancel.set)
+    timer.start()
+    began = time.monotonic()
+    try:
+        try:
+            parse.execute_tool_with_timeout(SLOW_TOOL, {}, 30.0)
+        except ToolCancelled:
+            pass
+        else:
+            raise AssertionError("a detached hung tool still cancels the turn")
+    finally:
+        timer.cancel()
+        pop_turn_cancel_event()
+    assert time.monotonic() - began < 2.0
+    assert not done.is_set(), "the hung worker is detached, not waited on"
+    release.set()
+    assert done.wait(2.0)
+
+
+def test_parse_propagates_turn_cancel_instead_of_swallowing_it(monkeypatch):
+    from syna.capabilities.verification import (
+        pop_turn_cancel_event,
+        set_turn_cancel_event,
+    )
+
+    turn_cancel = threading.Event()
+    started = threading.Event()
+
+    def cooperative():
+        event = get_cancel_event()
+        assert event is not None
+        started.set()
+        if event.wait(2.0):
+            raise ToolCancelled("stopped")
+        return "too late"
+
+    _register_tool(monkeypatch, cooperative)
+    set_turn_cancel_event(turn_cancel)
+    timer = threading.Timer(0.05, turn_cancel.set)
+    timer.start()
+    try:
+        try:
+            parse.parse_and_execute_tools(
+                [
+                    {
+                        "id": "call_1",
+                        "type": "function",
+                        "function": {"name": SLOW_TOOL, "arguments": "{}"},
+                    }
+                ],
+                echo_errors=False,
+                tool_timeout_s=30.0,
+            )
+        except ToolCancelled:
+            pass
+        else:
+            raise AssertionError("parse must surface turn cancellation")
+    finally:
+        timer.cancel()
+        pop_turn_cancel_event()
+    assert started.is_set()
+
+
+def test_session_stop_cancels_a_running_tool_and_ends_the_turn(monkeypatch):
+    from test_tool_feedback import FakeChat, _make_tool_call
+
+    from syna.conversation.session import AgentSession
+
+    started = threading.Event()
+    worker_stopped = threading.Event()
+
+    def cancellable():
+        event = get_cancel_event()
+        assert event is not None
+        started.set()
+        if event.wait(5.0):
+            worker_stopped.set()
+            raise ToolCancelled("stopped")
+        return "too late"
+
+    _register_tool(monkeypatch, cancellable)
+    events = []
+    session = AgentSession(session_id="cancel-tool-test", on_event=events.append)
+    session.dump_path = Path(tempfile.mkdtemp(prefix="syna-cancel-tool-")) / "dump.json"
+    session.request_delay = 0
+    session.context_budget_tokens = 10**9
+    session.client = FakeChat([_make_tool_call(SLOW_TOOL, {}), "should not be asked"])
+    result = {}
+
+    def run():
+        result["began"] = time.monotonic()
+        session.run_turn("probe")
+        result["elapsed"] = time.monotonic() - result["began"]
+
+    thread = threading.Thread(target=run)
+    thread.start()
+    assert started.wait(2.0), "the tool never started"
+    session.cancel("user interrupt")
+    thread.join(timeout=3.0)
+    assert not thread.is_alive(), "stop must end the turn while the tool runs"
+    assert worker_stopped.wait(1.0), "the tool's cancel event must fire"
+    assert len(session.client.requests) == 1, "no model request after the stop"
+    assert any(
+        event.get("type") == "status" and event.get("text") == "Interrupted."
+        for event in events
+    ), events
+
+
 def test_call_deadline_composition(monkeypatch: MonkeyPatch):
     """The per-tool deadline dispatch: regular, untimed, and self-timed."""
     from syna.capabilities import web_search
@@ -272,6 +437,10 @@ def main():
             test_grace_completion_delivers_the_real_result,
             test_worker_ignoring_stop_is_detached_with_the_hung_notice,
             test_untimed_call_waits_for_completion,
+            test_turn_cancel_stops_a_cooperative_tool_within_grace,
+            test_turn_cancel_detaches_a_hung_tool_after_the_grace,
+            test_parse_propagates_turn_cancel_instead_of_swallowing_it,
+            test_session_stop_cancels_a_running_tool_and_ends_the_turn,
             test_call_deadline_composition,
             test_parse_reports_a_hung_call_as_timeout,
             test_parse_reports_a_stopped_call_as_timeout,

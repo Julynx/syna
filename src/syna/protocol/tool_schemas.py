@@ -7,6 +7,7 @@ Python function metadata and docstrings in tools.py.
 import re
 from typing import Any
 
+from ..capabilities.editor import ARGUMENT_SCHEMA_OVERRIDES
 from ..runtime import host_shell_is_legacy_powershell
 from .inspect_module import get_function_metadata
 
@@ -170,8 +171,8 @@ def _host_docstring(name: str, docstring: str) -> str:
             'Example: read_file(file_path="src/main.py", start=1, limit=80)',
         )
         transformed = transformed.replace(
-            'Example: edit_file(file_path="launch directory/app/config.py", operations=',
-            'Example: edit_file(file_path="src/config.py", operations=',
+            '{"file_path": "launch directory/app.py", "operations":',
+            '{"file_path": "src/app.py", "operations":',
         )
     transformed = re.sub(r"\bpod\b", "host workspace", transformed, flags=re.IGNORECASE)
     return transformed
@@ -196,6 +197,9 @@ def function_metadata_to_tool_schema(
             continue
 
         prop_schema = _python_type_to_json_schema(arg.get("type"))
+        override = ARGUMENT_SCHEMA_OVERRIDES.get((name, arg_name))
+        if override is not None:
+            prop_schema = dict(override)
         desc = arg_descriptions.get(arg_name)
         if desc:
             prop_schema["description"] = desc

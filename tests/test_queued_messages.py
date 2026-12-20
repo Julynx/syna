@@ -1,8 +1,9 @@
-"""Tests for queued messages and "Send now" injection at the turn's next opening.
+"""Tests for queued messages and their slow/fast delivery states.
 
 Covers the server inbox (deque + condition: FIFO, per-id removal, waiting),
-the websocket message translation (client-generated ids), and the session
-injection checkpoint: a "Send now" message must be appended to history after
+the websocket message translation (client-generated ids), promotion to
+fast delivery, reverting and cancelling queued messages, and the session
+injection checkpoint: a fast-queued message must be appended to history after
 the running tool batch's results and before the next model request, without
 interrupting the turn.
 """
@@ -191,6 +192,96 @@ def test_injection_emits_user_message_event_with_id():
     assert user_events[0]["id"] == "q1"
     assert user_events[0]["content"] == "queued while working"
     print("PASS the client is told when the queued pill becomes a bubble")
+
+
+def test_withdraw_injection_removes_only_the_matching_item():
+    session = _make_session()
+    session.queue_injection({"id": "first", "content": "one"})
+    session.queue_injection({"id": "second", "content": "two"})
+    withdrawn = session.withdraw_injection("first")
+    assert withdrawn is not None and withdrawn["id"] == "first"
+    assert session.withdraw_injection("missing") is None
+    assert [item["id"] for item in session.take_injections()] == ["second"]
+
+
+def _behavior_record():
+    record = _make_record()
+    record.session = _make_session()
+    record.busy = threading.Event()
+    record.pushed = []
+    record.push = lambda event, **kwargs: record.pushed.append(event)
+    return record
+
+
+def test_send_queued_now_promotes_to_fast_and_announces_state():
+    record = _behavior_record()
+    record.busy.set()
+    record.enqueue_message({"kind": "message", "id": "m1", "content": "hello"})
+    assert record.send_queued_now("m1") is True
+    assert not record.inbox
+    assert [item["id"] for item in record.session.take_injections()] == ["m1"]
+    assert record.pushed == [
+        {"type": "queued_message_state", "id": "m1", "state": "fast"}
+    ]
+    assert record.send_queued_now("missing") is False
+
+
+def test_revert_queued_message_restores_slow_inbox_delivery():
+    record = _behavior_record()
+    record.busy.set()
+    record.enqueue_message({"kind": "message", "id": "m1", "content": "hello"})
+    record.send_queued_now("m1")
+    assert record.revert_queued_message("m1") is True
+    assert record.session.take_injections() == []
+    assert [item["id"] for item in record.inbox] == ["m1"]
+    assert record.pushed[-1] == {
+        "type": "queued_message_state",
+        "id": "m1",
+        "state": "slow",
+    }
+
+
+def test_revert_queued_message_marks_inbox_item_slow_without_duplicating():
+    record = _behavior_record()
+    record.inbox.append({"kind": "message", "id": "m2", "content": "hello"})
+    assert record.revert_queued_message("m2") is True
+    assert [item["id"] for item in record.inbox] == ["m2"]
+    assert record.pushed[-1] == {
+        "type": "queued_message_state",
+        "id": "m2",
+        "state": "slow",
+    }
+    assert record.revert_queued_message("missing") is False
+
+
+def test_cancel_queued_message_removes_inbox_and_pending_injections():
+    record = _behavior_record()
+    record.busy.set()
+    record.enqueue_message({"kind": "message", "id": "a", "content": "first"})
+    record.enqueue_message({"kind": "message", "id": "b", "content": "second"})
+    assert record.cancel_queued_message("a") is True
+    assert [item["id"] for item in record.inbox] == ["b"]
+    assert record.pushed[-1] == {"type": "queued_message_removed", "id": "a"}
+
+    record.send_queued_now("b")
+    assert record.cancel_queued_message("b") is True
+    assert record.session.take_injections() == []
+    assert record.pushed[-1] == {"type": "queued_message_removed", "id": "b"}
+
+    assert record.cancel_queued_message("stale") is False
+    assert record.pushed[-1] == {"type": "queued_message_removed", "id": "stale"}
+
+
+def test_requeue_injections_returns_undelivered_messages_and_marks_them_slow():
+    record = _behavior_record()
+    record.session.queue_injection({"kind": "message", "id": "z", "content": "hi"})
+    record._requeue_injections()
+    assert [item["id"] for item in record.inbox] == ["z"]
+    assert record.pushed[-1] == {
+        "type": "queued_message_state",
+        "id": "z",
+        "state": "slow",
+    }
 
 
 def test_requeue_injections_returns_undelivered_messages():
@@ -456,6 +547,12 @@ def main():
             test_injection_lands_after_tool_results_before_next_request,
             test_injected_message_reaches_the_model_in_the_next_request,
             test_injection_emits_user_message_event_with_id,
+            test_withdraw_injection_removes_only_the_matching_item,
+            test_send_queued_now_promotes_to_fast_and_announces_state,
+            test_revert_queued_message_restores_slow_inbox_delivery,
+            test_revert_queued_message_marks_inbox_item_slow_without_duplicating,
+            test_cancel_queued_message_removes_inbox_and_pending_injections,
+            test_requeue_injections_returns_undelivered_messages_and_marks_them_slow,
             test_requeue_injections_returns_undelivered_messages,
             test_background_notice_queueing_and_wait_for_drop,
             test_notice_batching_merges_head_notices_into_one_message,

@@ -95,7 +95,7 @@ from .browser import (
     describe_pw_error,
 )
 from .editor import edit_file as e_edit_file
-from .editor import is_create_only
+from .editor import has_create_operation
 from .editor import read_file as e_read_file
 from .image_generation import (
     ImageGenerationError,
@@ -514,36 +514,27 @@ def read_file(file_path: str, start: int = 1, limit: int = 1000):
 
 def edit_file(file_path: str, operations: list[dict]):
     """
-    Edit a text file by inclusive line number or range, or by exact string replacement.
-    Prefer this to `sed` or whole-file rewrites; use exact replacement for small edits.
+    Edit a text file atomically with one or more flat operations, or create a file.
+    Prefer this to `sed` or whole-file rewrites; use `replace_string` for small exact edits.
 
     - `file_path` (string, required): Absolute path in the pod.
-    - `operations` (list, required): A list containing one or more of:
-      - `{"name": "create", "args": {"lines": ["...", "..."]}}`: creates the file.
-      - `{"name": "insert_above", "args": {"line_num": 3, "insert_lines": ["...", "..."]}}`
-      - `{"name": "replace", "args": {"line_num_or_range": [45, 47], "replace_with_lines": ["...", "..."]}}`
-      - `{"name": "delete", "args": {"line_num_or_range": [45, 47]}}`
-      - `{"name": "replace_string", "args": {"old_string": "...", "new_string": "..."}}`: replaces exactly one occurrence of `old_string` with `new_string`; fails if the match is absent or ambiguous.
+    - `operations` (list, required): A non-empty array of flat operation objects. Each object has an `operation` key plus only that operation's fields: `{"operation": "create", "text": "..."}`, `{"operation": "insert_above", "line": 3, "text": "..."}`, `{"operation": "replace", "line": [45, 47], "text": "..."}`, `{"operation": "delete", "line": [45, 47]}`, or `{"operation": "replace_string", "old_string": "...", "new_string": "..."}`.
 
-    Example:
-    edit_file(
-        file_path="/workspace/file.txt",
-        operations=[
-            {"name": "delete", "args": {"line_num_or_range": [10, 13]}},
-            {"name": "insert_above", "args": {"line_num": 3, "insert_lines": ["def test():", "  return 0"]}},
-            {"name": "replace", "args": {"line_num_or_range": [4, 6], "replace_with_lines": ["a = test()", "print(a)"]}}
-        ]
-    )
+    Rules:
+    - `line` is a 1-based line number or an inclusive `[start, end]` range. `insert_above` accepts one line number only. Every line number refers to the file before the call; do not adjust for other operations in the batch.
+    - `text` is one string; embedded newlines become separate lines. For `insert_above` and `replace`, one trailing newline is ignored. `create` writes `text` verbatim, adding a trailing newline when non-empty text lacks one; it must be the only operation and the path must not exist.
+    - `replace_string` runs after line operations and replaces the single exact occurrence of `old_string`; it fails when there are zero or several matches. Copy `old_string` exactly from `read_file` output without the line-number prefix.
+    - Use `replace_string` for small exact edits, line operations for deleting or replacing whole blocks, and `create` for new files. The whole batch is validated before writing; on any error nothing is written.
 
-    Line numbers are 1-based, ranges inclusive. All line numbers refer to the file
-    before the call, and all operations in a call are applied together: do not adjust
-    for shifts caused by other operations in the same call.
-    After the call runs, line numbers may have changed. On success, this tool returns a
-    diff to help you visualize the new state of the file.
+    Example arguments:
+    {"file_path": "/workspace/app.py", "operations": [{"operation": "replace", "line": [45, 47], "text": "return result"}, {"operation": "replace_string", "old_string": "old_call()", "new_string": "new_call()"}]}
+
+    On success the result includes a unified diff of the applied change.
     """
+    creates_file = has_create_operation(operations)
     if is_unleashed():
         host_path = resolve_workspace_path(file_path)
-        if not host_path.exists() and not is_create_only(operations):
+        if not host_path.exists() and not creates_file:
             set_last_exit_code(1)
             return f"No such file or directory: {host_path}"
         diff = e_edit_file(host_path, operations)
@@ -555,7 +546,7 @@ def edit_file(file_path: str, operations: list[dict]):
     with tempfile.TemporaryDirectory(prefix="syna-") as temp_dir:
         temp_path = Path(temp_dir)
         container = None if is_unleashed() else get_container()
-        if is_create_only(operations):
+        if creates_file:
             temp_file_path = Path(temp_path, basename(file_path))
             diff = e_edit_file(temp_file_path, operations)
         else:

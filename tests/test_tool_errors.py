@@ -223,10 +223,9 @@ def test_edit_file_missing_path_clean_error():
                 "file_path": "/workspace/missing.py",
                 "operations": [
                     {
-                        "replace": {
-                            "line_num_or_range": [1, 1],
-                            "replace_with_lines": ["x"],
-                        }
+                        "operation": "replace",
+                        "line": [1, 1],
+                        "text": "x",
                     }
                 ],
             },

@@ -1106,6 +1106,14 @@ class AgentSession:
             self._pending_injections = []
         return items
 
+    def withdraw_injection(self, item_id: str) -> dict | None:
+        """Remove and return the pending injection with this id, if present."""
+        with self._injection_lock:
+            for index, item in enumerate(self._pending_injections):
+                if item.get("id") == item_id:
+                    return self._pending_injections.pop(index)
+        return None
+
     def apply_injections(self) -> int:
         """Append every pending injected message to history.
 

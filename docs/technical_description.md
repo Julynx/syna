@@ -424,6 +424,7 @@ Every module and the chapter that describes it:
 | `src/syna/server.py`                        | [The web server](#srcsynaserverpy)                     |
 | `src/syna/setup.py`                         | [Running and operations](#srcsynasetuppy)              |
 | `src/syna/state.py`                         | [Architecture](#srcsynastatepy)                        |
+| `src/syna/windows_console.py`               | [Running and operations](#srcsynawindows_consolepy)    |
 | `webui/`, `scripts/build.py`                | [The web UI](#10-the-web-ui)                           |
 | `tests/`, `evals/`, `mock/`                 | [Testing](#12-testing)                                 |
 | `website/`                                  | [Website](#13-website)                                 |
@@ -570,7 +571,10 @@ Global Docker client plus per-thread container registry and per-call context.
   turns sequentially; tools inside a turn run in per-call daemon threads that
   inherit the session's container binding and responder. A call that honors
   its stop request ends within the stop grace and delivers its real outcome;
-  only a worker that ignores the stop is detached and keeps running until
+  a user stop (Ctrl+C, the web Stop button, or session teardown) now reaches
+  the running tool's cancel event directly, so cooperative tools unwind
+  immediately instead of waiting for the call deadline; only a worker that
+  ignores the stop is detached and keeps running until
   the call completes (for container commands the model can terminate them
   with a follow-up `execute_command` since they run as real processes inside
   the pod; the browser tool answers a mid-flight cancellation by discarding
@@ -815,8 +819,15 @@ output_path)`: runs the tool in a daemon worker thread, propagating the
   the call's cancel event into the worker (all thread-locals), and reports
   back the tool-recorded exit code. The worker thread exists to enforce the
   call's deadline, not to let the conversation move on while work continues:
-  the model never sees a result while the call is still running. At the
-  deadline the harness sets the cancel event and waits up to
+  the model never sees a result while the call is still running. The wait
+  watches the tool's completion, its deadline, and the session's turn cancel
+  event together; a turn cancellation (Ctrl+C, the web Stop button, teardown)
+  sets the call's cancel event immediately and waits up to
+  `max_cancel_wait_s` for the worker to exit before raising `ToolCancelled`
+  out of the batch, so a long-running tool can no longer delay stopping a
+  turn until its own deadline. A worker that ignores turn cancellation past
+  the grace is detached and logged. At the deadline the harness sets the
+  cancel event and waits up to
   `max_cancel_wait_s` for the worker to exit; a worker that exits within the
   grace delivers its real outcome (a late completion is a result, a failure
   is an error, and a `ToolCancelled` exception becomes the deadline notice:
@@ -829,7 +840,8 @@ output_path)`: runs the tool in a daemon worker thread, propagating the
   responding.
   `ask_user` and `review_work` are dispatched with a `None` deadline so a
   pending question never expires, and the reviewer request is bounded by the
-  model client's own timeout/retry policy instead.
+  model client's own timeout/retry policy instead; the turn cancel event
+  still interrupts either.
 - `call_deadline_s(tool_name, tool_timeout_s, tool_arguments)`; the per-call
   deadline:
   `tool_call_timeout_s` for regular tools (subject to the thread's Allegro
@@ -1152,22 +1164,25 @@ the loop, `ask_utils.py` sends the model requests, and
   workspace may contain files from the undone work). File rollback is
   the caller's responsibility and must precede it. CLI and subagent
   turns pass no rewind and pay nothing.
-- **Queued-message injection ("Send now")**: `queue_injection(item)` holds  a queued web message thread-safely; at the top of the turn loop: after
-  the previous tool batch's results are in history and before the next
-  `ask_question`: `apply_injections()` appends every pending message to
-  `self.messages` (through `_prepare_user_message`, so large injected
-  messages archive like turn-starting ones) and emits a `user_message`
-  event carrying the message's client id. An optional `injection_filter`
-  (subagent sessions get one) drops items it rejects at this last
-  moment — an injected completion notice may have lost the race to the
-  session's own wait_for while it sat queued. The batch is never broken
-  and
-  the turn never interrupted: the model simply cannot make another
-  request without the message being in the same one. Injections left
-  pending when a turn ends (final response, error, cancellation) are
-  returned to the web session's inbox by the worker, so they run as the
-  next turn instead of being dropped. A rewind request is an inbox
-  item like a message, so it too runs strictly between turns.
+- **Queued-message injection (fast queue)**: `queue_injection(item)` holds
+  a fast-queued web message thread-safely; `withdraw_injection(item_id)`
+  removes one before delivery so the UI can revert it to slow queueing or
+  cancel it. At the top of the turn loop, after the previous tool batch's
+  results are in history and before the next `ask_question`:
+  `apply_injections()` appends every pending message to `self.messages`
+  (through `_prepare_user_message`, so large injected messages archive
+  like turn-starting ones) and emits a `user_message` event carrying the
+  message's client id. An optional `injection_filter` (subagent sessions
+  get one) drops items it rejects at this last moment: an injected
+  completion notice may have lost the race to the session's own wait_for
+  while it sat queued. The batch is never broken and the turn never
+  interrupted: the model simply cannot make another request without the
+  message being in the same one. Injections left pending when a turn ends
+  (final response, error, cancellation) are returned to the web session's
+  inbox by the worker, which emits a slow-state event so the pill stops
+  saying SENDING... and they run as the next turn instead of being
+  dropped. A rewind request is an inbox item like a message, so it too
+  runs strictly between turns.
 - **User message archives**: before appending the user message, `run_turn`
   hands it to `_prepare_user_message`: messages at least
   `user_message_archive_min_chars` long are archived verbatim into the pod
@@ -1300,8 +1315,22 @@ registry after its own terminal-level commands.
 
 ### `src/syna/__init__.py`
 
-CLI entry point. `main()` starts the ask loop, handles Ctrl+C, and closes the
-global Docker client on exit.
+CLI entry point. `main()` clears any inherited Windows ignore-Ctrl+C console
+attribute, starts the ask loop, handles Ctrl+C, and closes the global Docker
+client on exit.
+
+### `src/syna/windows_console.py`
+
+Native Windows console control-event bridge for Ctrl+C and Ctrl+Break.
+`clear_inherited_ctrl_c_ignore` calls `SetConsoleCtrlHandler(NULL, FALSE)` to
+undo the console attribute a background launcher can pass down (that flag
+makes Windows discard Ctrl+C before Python's signal machinery sees it, with
+no `^C` echo). `WindowsConsoleControlBridge` installs a `ctypes` console
+control handler before uvicorn starts; the handler runs on the console
+control thread and routes `CTRL_C_EVENT` and `CTRL_BREAK_EVENT` directly to
+`_ShutdownAwareServer.handle_exit`, so shutdown does not depend on pending
+signals being checked on the Python main thread. Off Windows the module is
+inert.
 
 ## 7. Capabilities
 
@@ -1419,30 +1448,43 @@ mixed endings keeps every unchanged line's original ending while lines
 produced by an edit inherit the ending of the line they replace or
 follow (a `replace_string` span adopts its first line's ending).
 Edit operations are
-validated before the file is touched: each operation must be an object
-with exactly the keys `name` and `args` (`{"name": <type>, "args":
-<payload>}`), with non-dict operations, non-object args, missing required
-keys, unknown operation
-types, out-of-bounds line numbers, invalid ranges, overlapping edit
-ranges, a `replace_string` whose `old_string` matches zero or
-several times, and a `create` on an existing path all raising clean
-`ValueError`s instead of leaking internal
-`TypeError`s. `replace_string` swaps the one exact occurrence of a text
-snippet (the safer anchor for small edits in files that may have
-changed) and runs after the batch's line operations. The `create`
-operation writes a new file from a list of lines (one line per entry,
-trailing newline added); it must be the only operation in the batch and
-requires a path that does not exist yet, in either execution mode —
-before it existed, the only way to make a new file was a shell
-redirect or heredoc, whose quoting is fragile on the host's native
-shell. A successful edit
-returns a unified diff of the applied change, bounded to a head-and-tail
-view at `DIFF_MAX_CHARS` (2000), empty when the file is unchanged, so the
-model can confirm an edit landed without spending a follow-up `read_file`
-(a live session showed exactly that wasteful re-read pattern). All line
-operations in one call are collected against the file the call started
-with and applied together, so combined operations use one numbering and
-never need mid-call recalculation. Reads
+flat objects with an `operation` discriminator and the payload fields at
+the top level: `create` (`text`), `insert_above` (`line`, `text`),
+`replace` (`line`, `text`), `delete` (`line`), and `replace_string`
+(`old_string`, `new_string`). `line` is a 1-based integer or inclusive
+`[start, end]` range (single line only for `insert_above`), and `text`
+is one string whose embedded newlines become lines; one trailing newline
+is ignored for `insert_above` and `replace`, while `create` writes the
+text verbatim and adds a missing trailing newline. `tool_schemas.py`
+takes an explicit inline `oneOf` schema override from `ARGUMENT_SCHEMA_OVERRIDES`
+in `editor.py`, so the model sees every operation's exact keys and the
+schema stays next to `OPERATION_FIELDS`. Validation never coerces or
+auto-fixes a call: it collects every detected problem before touching
+the file and raises one `ValueError` headed "no changes were written",
+with a path (`operations[i].field`) and a tailored message for each
+mistake. The messages distinguish non-array operations (with a
+one-element array example), empty arrays, non-object elements, missing or
+unknown `operation`, legacy nested `name`/`args` and single-key shapes,
+legacy field names (`lines`, `line_num`, and similar) with their
+replacements, stray keys with their owning operation, missing keys,
+wrong field types (including a list passed as `text`), ranges passed to
+`insert_above`, reversed or out-of-bounds lines with the file's line
+count, overlapping ranges with the conflicting lines, `create` combined
+with other operations or targeting an existing path, and
+`replace_string` matches that are absent or ambiguous (absent matches
+point at the line-number prefix trap; ambiguous ones report the matching
+line numbers). `replace_string` swaps the one exact
+occurrence of a text snippet and runs after the batch's line operations.
+The `create` operation must be the only operation in the batch and
+requires a path that does not exist yet, in either execution mode. A
+successful edit returns a unified diff of the applied change, bounded to
+a head-and-tail view at `DIFF_MAX_CHARS` (2000), empty when the file is
+unchanged, so the model can confirm an edit landed without spending a
+follow-up `read_file` (a live session showed exactly that wasteful
+re-read pattern). All line operations in one call are collected against
+the file the call started with and applied together, so combined
+operations use one numbering and never need mid-call recalculation.
+Reads
 default to the first 1000 lines (`start` and `limit` narrow them) and
 open with a `[N lines]` header stating the file's total, so the model
 sizes a follow-up window without re-reading or counting.
@@ -2078,22 +2120,27 @@ and pushes a `file` event the client renders as a download; worker teardown
 releases the container and model client; `share_file` recreates the session
 temp dir if it was removed externally). The session inbox is a
 `collections.deque` under a `threading.Condition` rather than a `queue.Queue`,
-so "Send now" can remove one specific queued message by its client-generated
-id: the item is taken out of the queue and, while the worker is busy, handed
-to the session as a pending injection (delivered at the turn's next request
-boundary); when idle it simply runs as the next turn. If the container engine
-is down, the dequeued message goes back to the head of the queue and bring-up
-retries after a pause instead of the message being dropped. Messages typed while a
-pending interaction awaits are answers, not queue items. During a
-turn the record registers an interaction responder that pushes a
-persistent `interaction_request` event and blocks on the pending answer
-queue; `interaction_resolved` closes the WebUI prompt. The WebSocket handler
-resolves the question on an `answer`
-message or treats a plain `message` as the typed answer instead of queueing a
-turn (the message's Allegro flag and client id are captured at enqueue time in
+so queued messages can be addressed by their client-generated ids.
+`send_queued_now` promotes one from the inbox to a pending injection while
+the worker is busy (or back into the inbox when idle) and logs a
+`queued_message_state` (`state: "fast"`) event. `revert_queued_message`
+withdraws a pending injection, appends it back to the inbox, and logs the
+slow state; an item already in the inbox only gets the state broadcast.
+`cancel_queued_message` deletes the item from either the inbox or pending
+injections and logs `queued_message_removed` even for a stale id so every
+client clears the pill and replay cannot resurrect it. If the container
+engine is down, the dequeued message goes back to the head of the queue and
+bring-up retries after a pause instead of the message being dropped.
+Messages typed while a pending interaction awaits are answers, not queue
+items. During a turn the record registers an interaction responder that
+pushes a persistent `interaction_request` event and blocks on the pending
+answer queue; `interaction_resolved` closes the WebUI prompt. The WebSocket
+handler resolves the question on an `answer` message or treats a plain
+`message` as the typed answer instead of queueing a turn (the message's
+Allegro flag and client id are captured at enqueue time in
 `_inbox_item_from_message`; a `queued: true` `user_message` event docks the
-client's queue pill, and the worker re-pushes the message without the flag
-when it dequeues a queued item, turning the pill into a chat bubble;
+client's slow-queued pill, and the worker re-pushes the message without the
+flag when it dequeues a queued item, turning the pill into a chat bubble;
 injected messages are announced by the session itself at the moment they
 enter history). `command` messages route through `_handle_web_command`:
 the `WEB_COMMANDS` whitelist is the authoritative gate for what the web
@@ -2143,7 +2190,10 @@ the configured initial voice-mode state, and the per-process `auth_token`;
 endpoints: `POST /api/speech/transcribe` (multipart clip to text) and
 `POST /api/speech/synthesize` (JSON text to audio in the configured format;
 'pcm' replies are wrapped in a WAV container server-side). `main()` starts
-the server through `run_server()`: the uvicorn subclass
+the server through `run_server()`, which installs the Windows console
+control bridge from `windows_console.py` before uvicorn runs so Ctrl+C and
+Ctrl+Break reach shutdown even when Python's signal path misses the event
+or the process inherited the ignore-Ctrl+C flag. The uvicorn subclass
 `_ShutdownAwareServer` announces the signal itself — to the syna log
 file and to uvicorn's console logger, so the terminal shows
 `Shutdown signal received ...` before uvicorn's own "Shutting down"
@@ -2152,23 +2202,18 @@ cancelled and the lifespan cleanup is skipped) logs
 `... forcing exit ...` — and `timeout_graceful_shutdown`
 (`shutdown_graceful_timeout_s`, default 10) bounds the wait on
 lingering connections to ten seconds, so an unclosed browser WebSocket
-cannot make Ctrl+C look ineffective. On Windows this matters: Windows
-Terminal treats Ctrl+C as copy whenever text is selected in the pane,
-so a server that "ignores" Ctrl+C is usually one with a selection
-hanging around — press Esc to clear it, or use Ctrl+Break, which
-uvicorn also handles. Ctrl+C remains inconsistent in the field, and
-the cause is unknown. The launch chain's layers were each exercised
-in isolation against an idle test server (cmd wrapper, stdin
-redirect, uv tool shim, uvicorn 0.54, podman machine bring-up) and
-delivered the event correctly there, but the real failure was never
-reproduced, so nothing is ruled out — including states of this
-program itself (a busy turn, a live WebSocket, the event loop or a
-session worker mid-work) holding or losing the signal. The log is
-the discriminator: shutdown lines present means the signal arrived
-and something hung afterwards; no shutdown lines at all means the
-handler never ran, for a reason this project has not identified.
-Closing the terminal window is the fallback; the pod containers are
-stopped the next time a server starts (the stale-socket heal covers
+cannot make Ctrl+C look ineffective. Session teardown also cancels the
+active turn and wakes the session worker, and the tool-call harness wires
+that turn cancel event into the running tool's cancel event, so a long
+turn no longer keeps the shutdown join waiting for its tool deadline.
+On Windows this matters: Windows Terminal treats Ctrl+C as copy whenever
+text is selected in the pane, so a server that "ignores" Ctrl+C is usually
+one with a selection hanging around: press Esc to clear it, or use
+Ctrl+Break, which uvicorn also handles. The log is still the
+discriminator: shutdown lines present means the signal arrived and
+something hung afterwards; no shutdown lines at all means the handler
+never ran. Closing the terminal window is the fallback; the pod containers
+are stopped the next time a server starts (the stale-socket heal covers
 the unclean shutdown).
 
 Background work surfaces: after the pod starts, the session record
@@ -2413,7 +2458,7 @@ drops are ignored.
   that hears nothing does not loop: with no message sent there is no
   new reply to listen after.
 - The composer area ends with a small centered cursive disclaimer:
-  "Syna is an AI agent; it can make mistakes. Review its outputs and
+  "Syna is an AI agent; she can make mistakes. Review her outputs and
   files before acting on them."
 - The composer's placeholder hints at slash commands:
   "Message Syna... (/help to view commands)". Inputs starting with `/`
@@ -2491,19 +2536,26 @@ drops are ignored.
   server tags its `user_message` event with `queued: true`, and the
   client docks it as a pill right on top of the input field
   (`#queue-dock` in the footer, one `.queue-pill` per queued message:
-  uppercase "Queued" label, truncated preview, a "Send now" button).
-  Every message carries a client-generated id, echoed on every event
-  about it, so the matching pill becomes a chat bubble the moment the
-  message actually reaches history: either when the worker dequeues it
-  for a new turn, or when a "Send now" injection lands mid-turn.
-  "Send now" removes the pill's message from the queue and hands it to
-  the session as a pending injection; the button disables until the
-  delivery event arrives, and while Syna is waiting for an `ask_user`
-  answer all Send now buttons disable with an explanatory tooltip, since
-  the delivery can only happen after the question is resolved. Reconnects
-  rebuild the dock from the event log
-  (queued pill events first, their delivery event later); new chat and
-  disconnects clear it. The old in-chat `.queued-tag` is gone.
+  truncated preview plus cancel, edit, and a state action button). Slow
+  queued pills are labeled `QUEUED` and show cancel, edit, and send;
+  fast queued pills are labeled `SENDING...` and show cancel, edit, and
+  revert. Every message carries a client-generated id, echoed on every
+  event about it, so the matching pill becomes a chat bubble the moment
+  the message actually reaches history: either when the worker dequeues it
+  for a new turn, or when a fast-queued injection lands mid-turn. Send
+  promotes the message to fast queue (the server moves it to pending
+  injections and broadcasts the fast state), revert returns it to slow
+  queue, and both state events replay on reconnect. Cancel removes the
+  pill and tells the server to delete the message from the inbox or
+  pending injections; edit does the same and puts the message text back
+  in the composer for editing and requeueing, so an editing message no
+  longer exists in either queue. While Syna is waiting for an `ask_user`
+  answer the send action disables with an explanatory tooltip, since slow
+  delivery can only happen after the question is resolved; cancel, edit,
+  and revert stay available. Reconnects rebuild the dock from the event
+  log (queued pill events first, state changes, then their delivery or
+  removal event); new chat and disconnects clear it. The old in-chat
+  `.queued-tag` is gone.
 - Background work has its own viewing layer (`background.css` plus a
   `chat.js` section). Clicking a finished `process`, `subagent`, or
   `wait_for` tool row opens a shared modal instead of the inline
@@ -2652,17 +2704,19 @@ All suites are plain scripts runnable with the project venv
   The double-escaped-quote repair pass is covered too: a GLM-shaped payload
   repairs and executes, strictly valid payloads are never rewritten, and
   unrepairable errors quote the raw arguments around the failure position.
-- `tests/test_editor.py` - line-editor validation: valid and combined edits
-  apply; null/non-object payloads, multi-key operations, missing required keys
-  and unknown operation types raise clean `ValueError`s and leave the file
-  untouched; CRLF style and a missing trailing newline are preserved;
-  non-UTF-8 bytes survive unrelated edits byte-exactly; line numbering
-  matches `grep -n` on form-feed content; and `replace_string` swaps the
-  unique match, fails cleanly on zero or several matches without touching
-  the file, and composes with line operations. Also covers the applied-diff
-  return: a unified diff accompanies a successful edit, a no-change edit
-  returns an empty diff, and a large diff is bounded to a head-and-tail
-  view at `DIFF_MAX_CHARS`.
+- `tests/test_editor.py` - line-editor validation for flat operations:
+  valid and combined edits apply; `text` treats newlines as line splits and
+  ignores one trailing newline; non-array, empty, non-object, missing or
+  unknown `operation`, nested old shapes, legacy field names, stray keys
+  owned by other operations, missing keys, wrong field types, invalid
+  ranges, out-of-bounds lines, overlaps, mixed `create`, and ambiguous
+  `replace_string` matches each get their tailored error and leave the
+  file untouched; multiple problems are reported together; CRLF style and
+  a missing trailing newline are preserved; non-UTF-8 bytes survive
+  unrelated edits byte-exactly; line numbering matches `grep -n` on
+  form-feed content; and the applied-diff return is covered, including an
+  empty no-change diff and the bounded head-and-tail view at
+  `DIFF_MAX_CHARS`.
 - `tests/test_tool_feedback.py`: session-level loop: history wiping after
   success, abort after 3 consecutive failures, `<tool_results>` marker
   format, parser warnings surfaced as harness notices, think+respond turns,
@@ -2744,16 +2798,18 @@ All suites are plain scripts runnable with the project venv
   release cannot erase it), the server responder's request/resolution
   events (plain and `[subagent ...]`-tagged permission questions), and
   the terminal responder's number-or-text answer handling.
-- `tests/test_queued_messages.py`: queued messages and "Send now":
-  inbox items carry the client-generated id (and None on empty content),
-  the deque/condition inbox keeps FIFO order while allowing per-id
-  removal and wakes a waiting worker, the injection queue drains oldest
-  first and survives concurrent writers, a turn where the running tool
-  queues a "Send now" message lands it in history after the tool result
-  and before the next model request (message order asserted, the second
-  request payload carries it, and a `user_message` event with the id
-  reaches the client), and undelivered injections re-enqueue after a
-  turn ends.
+- `tests/test_queued_messages.py`: queued messages and their slow/fast
+  states: inbox items carry the client-generated id (and None on empty
+  content), the deque/condition inbox keeps FIFO order while allowing
+  per-id removal and wakes a waiting worker, the injection queue drains
+  oldest first and survives concurrent writers, promotion to fast
+  delivery, revert back to slow delivery, cancellation from the inbox and
+  pending injections, withdrawal of a specific pending injection, a turn
+  where the running tool queues a fast message lands it in history after
+  the tool result and before the next model request (message order
+  asserted, the second request payload carries it, and a `user_message`
+  event with the id reaches the client), and undelivered injections
+  re-enqueue as slow after a turn ends.
 - `tests/test_user_message_archives.py`: the archive tool and session hook: read-only pod write (exact bytes including LF newline
   preservation, mkdir + chmod 444 commands),
   failure returning None, large messages archived and annotated in
@@ -2829,9 +2885,12 @@ All suites are plain scripts runnable with the project venv
   deadline notice, a call that finishes past its deadline within the stop
   grace delivers its real result, a worker ignoring the stop request is
   detached with the hung-call notice after the grace (still running at
-  detach time), untimed calls wait for completion, the per-tool deadline
-  dispatch matches the web-search composition, and the batch pipeline maps
-  both timeout endings to failed `timeout` rows.
+  detach time), untimed calls wait for completion, turn cancellation stops
+  a cooperative tool within the grace and detaches a hung one, the parser
+  propagates turn cancellation instead of swallowing it, a session stop
+  during a running tool ends the turn without another model request, the
+  per-tool deadline dispatch matches the web-search composition, and the
+  batch pipeline maps both timeout endings to failed `timeout` rows.
 - `tests/test_web_search_parsing.py`: search result post-processing:
   DuckDuckGo `uddg=` and Bing base64 `/ck/a` redirect unwrapping (including
   plain links and malformed payloads), the title/URL/snippet block

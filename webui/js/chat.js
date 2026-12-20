@@ -1252,7 +1252,7 @@ function dockAsk(event) {
     choices,
     permission: event.permission === true,
   };
-  setQueueSendDisabled(true);
+  refreshQueueActions();
   showWaitingStatus();
   if (!choices.length) {
     pendingAnswer = true;
@@ -1271,7 +1271,7 @@ function dockAsk(event) {
 function undockAsk() {
   if (!liveAsk) return;
   liveAsk = null;
-  setQueueSendDisabled(false);
+  refreshQueueActions();
   pendingAnswer = false;
   if (inlineAskRow) {
     const row = inlineAskRow;
@@ -1303,13 +1303,18 @@ function resetAskState() {
 
 /* Queued messages. A message sent while the agent is busy never enters
    the chat: it waits as a pill docked right on top of the input field.
-   "Send now" hands it to the server for delivery at the turn's next
-   opening; the matching user_message event (same id) turns the pill
-   into a chat bubble when the message actually reaches history. */
+   Slow-queued pills say QUEUED and offer cancel, edit, and send. Clicking
+   send promotes the pill to fast-queued (SENDING...) with cancel, edit,
+   and revert; revert returns it to slow-queued. Cancel and edit delete
+   the pill server-side too, and edit refills the composer. The matching
+   user_message event (same id) turns the pill into a chat bubble when the
+   message actually reaches history. */
 let queuedMessages = [];
 let queueDock = null;
 
 const QUEUE_PREVIEW_CHARS = 80;
+const QUEUE_STATE_SLOW = "slow";
+const QUEUE_STATE_FAST = "fast";
 
 function queuePreview(content) {
   const text = String(content || "")
@@ -1320,8 +1325,53 @@ function queuePreview(content) {
     : text;
 }
 
+function findQueuedMessage(id) {
+  return queuedMessages.find((item) => item.id === id) || null;
+}
+
+function makeQueueButton(className, title, icon, onClick) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = className;
+  button.title = title;
+  button.setAttribute("aria-label", title);
+  button.innerHTML = icon;
+  button.addEventListener("click", onClick);
+  return button;
+}
+
+function refreshQueueAction(item) {
+  const fast = item.state === QUEUE_STATE_FAST;
+  item.labelEl.textContent = fast ? "SENDING..." : "QUEUED";
+  item.pill.classList.toggle("sending", fast);
+  item.actionBtn.innerHTML = fast ? ICONS.undo : ICONS.send;
+  item.actionBtn.classList.toggle("queue-revert", fast);
+  item.actionBtn.classList.toggle("queue-send", !fast);
+  const askBlocked = !fast && Boolean(liveAsk);
+  item.actionBtn.disabled = askBlocked;
+  const title = askBlocked
+    ? "Answer Syna's question first"
+    : fast
+      ? "Revert to queued"
+      : "Send now";
+  item.actionBtn.title = title;
+  item.actionBtn.setAttribute("aria-label", title);
+}
+
+function refreshQueueActions() {
+  queuedMessages.forEach((item) => refreshQueueAction(item));
+}
+
 function addQueuedMessage(id, content) {
-  queuedMessages.push({ id: id, content: content });
+  const item = {
+    id: id,
+    content: content,
+    state: QUEUE_STATE_SLOW,
+    pill: null,
+    labelEl: null,
+    actionBtn: null,
+  };
+  queuedMessages.push(item);
   if (!queueDock) {
     queueDock = document.createElement("div");
     queueDock.className = "queue-dock";
@@ -1334,72 +1384,112 @@ function addQueuedMessage(id, content) {
   pill.dataset.queueId = id;
   const label = document.createElement("span");
   label.className = "queue-label";
-  label.textContent = "Queued";
   const text = document.createElement("span");
   text.className = "queue-text";
   text.textContent = queuePreview(content);
-  const sendNowBtn = document.createElement("button");
-  sendNowBtn.type = "button";
-  sendNowBtn.className = "queue-send icon-btn";
-  sendNowBtn.title = "Send now";
-  sendNowBtn.setAttribute("aria-label", "Send now");
-  sendNowBtn.innerHTML = ICONS.send;
-  if (liveAsk) {
-    sendNowBtn.disabled = true;
-    sendNowBtn.title = "Answer Syna's question first";
-  }
-  sendNowBtn.addEventListener("click", () => {
-    sendNow(id, sendNowBtn);
-  });
+  const cancelBtn = makeQueueButton(
+    "icon-btn queue-action queue-cancel",
+    "Cancel",
+    ICONS.close,
+    () => cancelQueuedMessage(id),
+  );
+  const editBtn = makeQueueButton(
+    "icon-btn queue-action queue-edit",
+    "Edit",
+    ICONS.pencil,
+    () => editQueuedMessage(id),
+  );
+  const actionBtn = makeQueueButton(
+    "icon-btn queue-action queue-send",
+    "Send now",
+    ICONS.send,
+    () => toggleQueuedSend(id),
+  );
+  item.pill = pill;
+  item.labelEl = label;
+  item.actionBtn = actionBtn;
   pill.appendChild(label);
   pill.appendChild(text);
-  pill.appendChild(sendNowBtn);
+  pill.appendChild(cancelBtn);
+  pill.appendChild(editBtn);
+  pill.appendChild(actionBtn);
   queueDock.appendChild(pill);
+  refreshQueueAction(item);
   growIn(pill);
 }
 
-function sendNow(id, btn) {
-  if (!ws || ws.readyState !== WebSocket.OPEN) return;
-  Sfx.play("send");
-  ws.send(JSON.stringify({ type: "send_now", id: id }));
-  if (btn) btn.disabled = true;
+function setQueuedState(id, state) {
+  const item = findQueuedMessage(id);
+  if (!item) return;
+  if (state !== QUEUE_STATE_FAST && state !== QUEUE_STATE_SLOW) return;
+  item.state = state;
+  refreshQueueAction(item);
 }
 
-/* While Syna waits for an answer, a "Send now" delivery can only happen
-   after the question is resolved; disable the buttons so that shows. */
-function setQueueSendDisabled(disabled) {
-  if (!queueDock) return;
-  queueDock.querySelectorAll(".queue-send").forEach((btn) => {
-    btn.disabled = disabled;
-    btn.title = disabled ? "Answer Syna's question first" : "Send now";
-  });
-}
-
-function resolveQueuedMessage(id) {
-  if (!queuedMessages.length) return;
-  const index = queuedMessages.findIndex((item) => item.id === id);
-  let removed;
-  if (index >= 0) {
-    removed = queuedMessages.splice(index, 1)[0];
+function toggleQueuedSend(id) {
+  const item = findQueuedMessage(id);
+  if (!item || !ws || ws.readyState !== WebSocket.OPEN) return;
+  if (item.state === QUEUE_STATE_SLOW) {
+    if (liveAsk) return;
+    Sfx.play("send");
+    ws.send(JSON.stringify({ type: "send_now", id: item.id }));
+    item.state = QUEUE_STATE_FAST;
   } else {
-    console.warn(
-      "Delivery for untracked queued message " +
-        id +
-        "; removing the oldest pill.",
-    );
-    removed = queuedMessages.shift();
+    Sfx.play("click");
+    ws.send(JSON.stringify({ type: "revert_queued", id: item.id }));
+    item.state = QUEUE_STATE_SLOW;
   }
-  const pill = queueDock
-    ? queueDock.querySelector(
-        '[data-queue-id="' + CSS.escape(removed.id) + '"]',
-      )
-    : null;
-  if (pill) shrinkOut(pill);
+  refreshQueueAction(item);
+}
+
+function removeQueuedMessage(id) {
+  const index = queuedMessages.findIndex((item) => item.id === id);
+  if (index < 0) return null;
+  const removed = queuedMessages.splice(index, 1)[0];
+  if (removed.pill) shrinkOut(removed.pill);
   if (!queuedMessages.length && queueDock) {
     const dock = queueDock;
     queueDock = null;
     shrinkOut(dock);
   }
+  return removed;
+}
+
+function cancelServerQueuedMessage(id) {
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    ws.send(JSON.stringify({ type: "cancel_queued", id: id }));
+  }
+}
+
+function cancelQueuedMessage(id) {
+  if (!findQueuedMessage(id)) return;
+  Sfx.play("click");
+  removeQueuedMessage(id);
+  cancelServerQueuedMessage(id);
+}
+
+function editQueuedMessage(id) {
+  const item = findQueuedMessage(id);
+  if (!item) return;
+  Sfx.play("click");
+  removeQueuedMessage(id);
+  cancelServerQueuedMessage(id);
+  input.value = item.content;
+  fitInput();
+  setSendState();
+  input.focus();
+}
+
+function resolveQueuedMessage(id) {
+  if (!queuedMessages.length) return;
+  if (findQueuedMessage(id)) {
+    removeQueuedMessage(id);
+    return;
+  }
+  console.warn(
+    "Delivery for untracked queued message " + id + "; removing the oldest pill.",
+  );
+  removeQueuedMessage(queuedMessages[0].id);
 }
 
 function clearQueuedMessages() {
@@ -1727,6 +1817,12 @@ function render(event) {
         if (event.id) resolveQueuedMessage(event.id);
         addBubble(event.content, "user", event.id);
       }
+      break;
+    case "queued_message_state":
+      setQueuedState(event.id, event.state);
+      break;
+    case "queued_message_removed":
+      removeQueuedMessage(event.id);
       break;
     case "rewind_state":
       rewindAvailable = !!event.available;

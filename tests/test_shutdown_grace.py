@@ -97,6 +97,74 @@ def test_second_shutdown_signal_announces_force_exit(monkeypatch):
     )
 
 
+def test_windows_console_bridge_maps_ctrl_c_and_ctrl_break():
+    from syna.windows_console import (
+        CTRL_BREAK_EVENT,
+        CTRL_C_EVENT,
+        WindowsConsoleControlBridge,
+    )
+
+    seen = []
+    bridge = WindowsConsoleControlBridge(seen.append)
+    assert bridge._handle_console_event(CTRL_C_EVENT) == 1
+    assert seen == [signal.SIGINT]
+    assert bridge._handle_console_event(CTRL_BREAK_EVENT) == 1
+    assert seen[-1] == getattr(signal, "SIGBREAK", signal.SIGINT)
+    assert bridge._handle_console_event(999) == 0
+    assert len(seen) == 2
+
+
+def test_windows_console_bridge_installs_and_removes_handler():
+    if sys.platform != "win32":
+        return
+
+    from syna.windows_console import WindowsConsoleControlBridge
+
+    class FakeConsoleCtrlHandler:
+        def __init__(self, calls):
+            self.calls = calls
+            self.argtypes = None
+            self.restype = None
+
+        def __call__(self, handler, add):
+            self.calls.append((handler, add))
+            return 1
+
+    class FakeKernel32:
+        def __init__(self):
+            self.calls = []
+            self.SetConsoleCtrlHandler = FakeConsoleCtrlHandler(self.calls)
+
+    fake = FakeKernel32()
+    bridge = WindowsConsoleControlBridge(lambda sig: None, lambda: fake)
+    assert bridge.install() is True
+    assert fake.calls[0] == (None, False), "inherited ignore flag is cleared first"
+    assert fake.calls[1][1] is True and fake.calls[1][0] is not None
+    bridge.uninstall()
+    assert fake.calls[2][1] is False
+
+
+def test_teardown_cancels_the_active_turn_and_wakes_the_worker():
+    import threading
+
+    record = server_module.SessionRecord.__new__(server_module.SessionRecord)
+    cancelled = []
+    record.session = type(
+        "FakeSession",
+        (),
+        {"cancel": lambda self, reason: cancelled.append(reason)},
+    )()
+    record.shutdown = threading.Event()
+    record.inbox_ready = threading.Condition()
+    record.release_pending_question = lambda: None
+    record.stop_background_work = lambda: None
+
+    record.teardown()
+
+    assert cancelled == ["session teardown"]
+    assert record.shutdown.is_set()
+
+
 def main():
     run_suite(
         [
@@ -104,6 +172,9 @@ def main():
             test_config_defaults_to_ten_seconds,
             test_first_shutdown_signal_is_announced,
             test_second_shutdown_signal_announces_force_exit,
+            test_windows_console_bridge_maps_ctrl_c_and_ctrl_break,
+            test_windows_console_bridge_installs_and_removes_handler,
+            test_teardown_cancels_the_active_turn_and_wakes_the_worker,
         ]
     )
 

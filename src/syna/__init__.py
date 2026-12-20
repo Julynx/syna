@@ -22,7 +22,9 @@ def main() -> None:
     from .config import load_auto_update_enabled
     from .conversation.ask import ask_loop
     from .state import close_docker_client
+    from .windows_console import clear_inherited_ctrl_c_ignore
 
+    clear_inherited_ctrl_c_ignore()
     if selfupdate.check("syna-agent", enabled=load_auto_update_enabled()):
         return
     try:

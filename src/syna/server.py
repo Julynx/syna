@@ -108,6 +108,7 @@ from .state import (
     register_container,
     unregister_container,
 )
+from .windows_console import WindowsConsoleControlBridge
 
 CONTAINER_START_TIMEOUT_S = 120
 EVENT_LOG_MAX_ITEMS = 500
@@ -394,7 +395,10 @@ class SessionRecord:
     def teardown(self):
         """Signal the worker to stop; it releases the container and temp files."""
         self.release_pending_question()
+        self.session.cancel("session teardown")
         self.shutdown.set()
+        with self.inbox_ready:
+            self.inbox_ready.notify_all()
         self.stop_background_work()
 
     def stop_background_work(self):
@@ -668,15 +672,83 @@ class SessionRecord:
                 self.inbox_ready.wait(timeout=timeout)
             return self.inbox.popleft() if self.inbox else None
 
+    def _inbox_contains(self, item_id: str) -> bool:
+        """Whether an inbox item with this id is still waiting."""
+        with self.inbox_ready:
+            return any(item.get("id") == item_id for item in self.inbox)
+
+    def send_queued_now(self, item_id: str) -> bool:
+        """Promote a slow-queued message to fast delivery and notify clients.
+
+        A busy session receives the item as a pending injection at the next
+        request boundary; an idle session puts it back in the inbox for its
+        next turn. The state event is logged before delivery so reconnects
+        replay slow then fast before the message becomes a bubble.
+        """
+        item = self.take_message(item_id)
+        if item is None:
+            return False
+        self.push({"type": "queued_message_state", "id": item_id, "state": "fast"})
+        if self.busy.is_set():
+            self.session.queue_injection(item)
+        else:
+            self.enqueue_message(item)
+        return True
+
+    def revert_queued_message(self, item_id: str) -> bool:
+        """Move a fast-queued message back to slow-queued delivery.
+
+        A pending injection is withdrawn and appended to the inbox so it
+        runs after the current turn. An item already back in the inbox
+        only needs its slow state broadcast. A message that was already
+        delivered cannot be reverted.
+        """
+        item = self.session.withdraw_injection(item_id)
+        if item is not None:
+            self.enqueue_message(item)
+            self.push({"type": "queued_message_state", "id": item_id, "state": "slow"})
+            return True
+        if self._inbox_contains(item_id):
+            self.push({"type": "queued_message_state", "id": item_id, "state": "slow"})
+            return True
+        return False
+
+    def cancel_queued_message(self, item_id: str) -> bool:
+        """Delete a queued message from the inbox or pending injections.
+
+        The removal event is logged even for a stale id so every open
+        client clears a pill whose message already left the queue, and a
+        replayed history never resurrects a cancelled pill.
+        """
+        removed = self.take_message(item_id) is not None
+        if not removed:
+            removed = self.session.withdraw_injection(item_id) is not None
+        self.push({"type": "queued_message_removed", "id": item_id})
+        return removed
+
     def _requeue_injections(self):
         """Return undelivered "Send now" injections to the inbox.
 
         A turn that ends before an opening arrives (final response,
         error, user stop) would otherwise silently drop an injected
         message; back as an inbox item it runs as the next turn instead.
+        A requeued user message returns to the slow state so its pill
+        stops claiming it is still sending at the next tool gap.
         """
         for item in self.session.take_injections():
             self.enqueue_message(item)
+            if (
+                item.get("kind") == "message"
+                and item.get("id")
+                and not item.get("bg_id")
+            ):
+                self.push(
+                    {
+                        "type": "queued_message_state",
+                        "id": item["id"],
+                        "state": "slow",
+                    }
+                )
 
     def _run_worker(self):
         """Own this session's container and process the inbox sequentially.
@@ -2310,17 +2382,16 @@ async def websocket_endpoint(websocket: WebSocket, client_id: str):
                 record.enqueue_message(item)
             elif message_type == "send_now":
                 item_id = str(data.get("id", ""))
-                if not item_id:
-                    continue
-                item = record.take_message(item_id)
-                if item is None:
-                    continue
-                if record.busy.is_set():
-                    # Deliver at the turn's next request boundary; the
-                    # session never interrupts what it is doing.
-                    record.session.queue_injection(item)
-                else:
-                    record.enqueue_message(item)
+                if item_id:
+                    record.send_queued_now(item_id)
+            elif message_type == "revert_queued":
+                item_id = str(data.get("id", ""))
+                if item_id:
+                    record.revert_queued_message(item_id)
+            elif message_type == "cancel_queued":
+                item_id = str(data.get("id", ""))
+                if item_id:
+                    record.cancel_queued_message(item_id)
             elif message_type == "command":
                 _handle_web_command(record, data)
             elif message_type == "answer":
@@ -2404,8 +2475,29 @@ def build_server_config(host: str, port: int) -> uvicorn.Config:
 
 
 def run_server(host: str, port: int) -> None:
-    """Run the FastAPI app on the shutdown-aware uvicorn server."""
-    _ShutdownAwareServer(build_server_config(host, port)).run()
+    """Run the FastAPI app on the shutdown-aware uvicorn server.
+
+    On Windows a native console control handler is installed before
+    uvicorn starts. It clears any inherited ignore-Ctrl+C attribute and
+    invokes the server's own `handle_exit` directly on the console control
+    thread, so Ctrl+C and Ctrl+Break are observed even when the Python
+    signal path is missed. The handler is removed when the server exits.
+    """
+    server = _ShutdownAwareServer(build_server_config(host, port))
+    bridge = WindowsConsoleControlBridge(lambda sig: server.handle_exit(sig, None))
+    installed = bridge.install()
+    if sys.platform == "win32":
+        if installed:
+            logger.info("Windows console control handler installed for Ctrl+C.")
+        else:
+            logger.warning(
+                "Windows console control handler could not be installed;"
+                " Ctrl+C relies on Python signal delivery."
+            )
+    try:
+        server.run()
+    finally:
+        bridge.uninstall()
 
 
 def main():

@@ -152,7 +152,7 @@ def test_lone_think_is_recorded():
 
 
 def test_edit_file_replaces_lines_through_the_pod():
-    """edit_file with the name/args wire shape edits a real pod file."""
+    """edit_file with flat operations edits a real pod file."""
     outcome, _ = _parse(
         [
             _call(
@@ -166,11 +166,9 @@ def test_edit_file_replaces_lines_through_the_pod():
                 file_path="/workspace/edit_target.txt",
                 operations=[
                     {
-                        "name": "replace",
-                        "args": {
-                            "line_num_or_range": [2, 2],
-                            "replace_with_lines": ["TWO"],
-                        },
+                        "operation": "replace",
+                        "line": [2, 2],
+                        "text": "TWO",
                     }
                 ],
             ),
@@ -201,8 +199,9 @@ def test_edit_file_string_replace_through_the_pod():
                 file_path="/workspace/string_target.txt",
                 operations=[
                     {
-                        "name": "replace_string",
-                        "args": {"old_string": "beta", "new_string": "BETA"},
+                        "operation": "replace_string",
+                        "old_string": "beta",
+                        "new_string": "BETA",
                     }
                 ],
             ),
@@ -230,7 +229,7 @@ def test_edit_file_create_only_writes_a_new_pod_file():
                 "call_c1",
                 "edit_file",
                 file_path="/workspace/created_by_edit.txt",
-                operations=[{"name": "create", "args": {"lines": ["alpha", "beta"]}}],
+                operations=[{"operation": "create", "text": "alpha\nbeta"}],
             ),
         ]
     )

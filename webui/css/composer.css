@@ -703,7 +703,7 @@ footer {
   font-weight: 600;
   letter-spacing: 0.04em;
   text-transform: uppercase;
-  color: var(--muted);
+  color: var(--accent);
   user-select: none;
 }
 .queue-text {
@@ -716,23 +716,32 @@ footer {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.queue-send {
+.queue-pill.sending .queue-label {
+  color: var(--warn);
+}
+.queue-action {
   flex: none;
   width: 32px;
   height: 32px;
-  border: 1px solid var(--glass-line);
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--muted);
+  display: grid;
+  place-items: center;
+}
+.queue-action .material-symbols-outlined {
+  font-size: 17px;
+}
+.queue-action:not(:disabled):hover {
   background: var(--surface-soft);
   color: var(--text);
 }
-.queue-send .material-symbols-outlined {
-  font-size: 16px;
+.queue-action.queue-send:not(:disabled):hover,
+.queue-action.queue-revert:not(:disabled):hover {
+  color: var(--accent);
 }
-.queue-send:not(:disabled):hover {
-  border-color: var(--accent-line);
-  color: var(--text);
-  transform: translateY(-1px);
-}
-.queue-send:disabled {
+.queue-action:disabled {
   opacity: 0.35;
   cursor: default;
   pointer-events: none;

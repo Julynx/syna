@@ -80,11 +80,9 @@ def test_host_command_and_file_tools_use_the_launch_directory():
             "notes.txt",
             [
                 {
-                    "name": "replace_string",
-                    "args": {
-                        "old_string": "second line",
-                        "new_string": "updated line",
-                    },
+                    "operation": "replace_string",
+                    "old_string": "second line",
+                    "new_string": "updated line",
                 }
             ],
         )

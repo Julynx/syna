@@ -17,6 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
 from _runner import run_suite
 
+from syna.capabilities.editor import OPERATION_FIELDS
 from syna.capabilities.tools import TOOL_REGISTRY
 from syna.protocol.tool_schemas import (
     _python_type_to_json_schema,
@@ -165,6 +166,27 @@ def test_dispatch_schemas_declare_both_arguments_required():
         assert "spawn" in action_doc and "check" in action_doc, name
 
 
+def test_edit_file_operations_schema_matches_the_validator():
+    """Every flat operation branch carries its exact keys and discriminator."""
+    schema = _schemas_by_name()["edit_file"]["parameters"]["properties"]["operations"]
+    assert schema["type"] == "array"
+    assert schema["minItems"] == 1
+    branches = schema["items"]["oneOf"]
+    names = []
+    for branch in branches:
+        assert branch["type"] == "object"
+        assert branch["additionalProperties"] is False
+        operation_values = branch["properties"]["operation"]["enum"]
+        assert len(operation_values) == 1
+        operation = operation_values[0]
+        names.append(operation)
+        expected_keys = {"operation", *OPERATION_FIELDS[operation]}
+        assert set(branch["properties"]) == expected_keys, branch
+        assert set(branch["required"]) == expected_keys, branch
+        assert branch["required"][0] == "operation", branch
+    assert sorted(names) == sorted(OPERATION_FIELDS)
+
+
 def main():
     run_suite(
         [
@@ -177,6 +199,7 @@ def main():
             test_type_mapping_covers_the_annotation_grammar,
             test_split_docstring_keeps_prose_bullets_in_the_body,
             test_dispatch_schemas_declare_both_arguments_required,
+            test_edit_file_operations_schema_matches_the_validator,
         ]
     )
 

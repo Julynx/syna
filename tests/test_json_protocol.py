@@ -593,6 +593,30 @@ def test_tool_cap_boundary_executes_normally():
     assert all(entry["status"] == "ok" for entry in outcome.outputs)
 
 
+def test_edit_file_operations_shape_error_is_tailored():
+    calls = [
+        {
+            "id": "call_ops_shape",
+            "type": "function",
+            "function": {
+                "name": "edit_file",
+                "arguments": json.dumps(
+                    {
+                        "file_path": "/workspace/a.txt",
+                        "operations": {"operation": "delete", "line": 1},
+                    }
+                ),
+            },
+        }
+    ]
+    outcome, _events = _parse(calls)
+    entry = outcome.outputs[0]
+    assert entry["error"] is True, entry
+    assert "no changes were written" in entry["output"], entry
+    assert "one-element array" in entry["output"], entry
+    assert '{"operation": "delete", "line": [45, 47]}' in entry["output"], entry
+
+
 def main():
     TOOL_REGISTRY["smoke_tool"] = _smoke_tool
     TOOL_REGISTRY["smoke_fail"] = _smoke_fail
@@ -632,6 +656,7 @@ def main():
         test_escape_channel_text_neutralizes_forged_markers()
         test_tool_cap_blocks_oversized_replies()
         test_tool_cap_boundary_executes_normally()
+        test_edit_file_operations_shape_error_is_tailored()
         print("ALL NATIVE TOOL CALLING PROTOCOL TESTS PASSED")
     finally:
         TOOL_REGISTRY.pop("smoke_tool", None)

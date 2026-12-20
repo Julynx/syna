@@ -22,6 +22,7 @@ import json
 import shlex
 import tempfile
 import threading
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from functools import lru_cache
@@ -29,6 +30,7 @@ from pathlib import Path, PurePosixPath
 
 from ..ask_utils import TurnCancelled
 from ..capabilities.browser import browser_deadline_s
+from ..capabilities.editor import ARGUMENT_VALIDATORS
 from ..capabilities.processes import wait_for_deadline_s
 from ..capabilities.tools import (
     COMMAND_TIMEOUT_EXIT_CODES,
@@ -237,6 +239,12 @@ def _signature_error(tool_name: str, tool_arguments: dict) -> str | None:
             f" for tool '{tool_name}'. Signature: {signature}"
         )
     for arg_name, value in tool_arguments.items():
+        validator = ARGUMENT_VALIDATORS.get((tool_name, arg_name))
+        if validator is not None:
+            error = validator(value)
+            if error is not None:
+                return error
+            continue
         error = _argument_type_error(
             tool_name, arg_name, value, declared[arg_name]["type"], signature
         )
@@ -351,6 +359,59 @@ def _collect_outcome(outcome: dict) -> tuple[object, int | None]:
     return outcome["output"], outcome.get("exit_code")
 
 
+TOOL_CANCEL_POLL_S = 0.05
+
+
+def _wait_for_tool_finish(
+    finished: threading.Event,
+    timeout_s: float | None,
+    turn_cancel_event: threading.Event | None,
+) -> str:
+    """Wait for a tool to finish, hit its deadline, or be turn-cancelled.
+
+    Returns "finished", "timeout", or "cancelled". A set turn cancel
+    event wins over a simultaneous completion so a user stop is never
+    swallowed by a result that raced it.
+    """
+    deadline = None if timeout_s is None else time.monotonic() + timeout_s
+    while True:
+        if turn_cancel_event is not None and turn_cancel_event.is_set():
+            return "cancelled"
+        wait_s = TOOL_CANCEL_POLL_S
+        if deadline is not None:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return "finished" if finished.is_set() else "timeout"
+            wait_s = min(wait_s, remaining)
+        if finished.wait(wait_s):
+            return "finished"
+
+
+def _stop_for_turn_cancel(
+    tool_name: str,
+    cancel_event: threading.Event,
+    finished: threading.Event,
+) -> None:
+    """Stop a running tool after the turn's cancel event fired."""
+    cancel_event.set()
+    get_logger().info(
+        "Turn cancellation requested while tool call %s was running;"
+        " asking it to stop.",
+        tool_name,
+    )
+    grace_s = load_max_cancel_wait_s()
+    if finished.wait(grace_s):
+        get_logger().info("Tool call %s stopped for turn cancellation.", tool_name)
+        return
+    get_logger().warning(
+        "Tool call %s ignored its stop request for %.0fs after turn"
+        " cancellation; detaching from it. It may still be running in the"
+        " background.",
+        tool_name,
+        grace_s,
+    )
+
+
 def execute_tool_with_timeout(
     tool_name: str,
     tool_arguments: dict,
@@ -380,11 +441,13 @@ def execute_tool_with_timeout(
     client's own timeout and retry policy.
     """
     tool_fn = TOOL_REGISTRY[tool_name]
+    turn_cancel_event = current_turn_cancel_event()
+    if turn_cancel_event is not None and turn_cancel_event.is_set():
+        raise ToolCancelled()
     container = get_registered_container()
     runtime_key = get_runtime_key()
     responder = get_responder()
     log_provider = current_conversation_log_provider()
-    turn_cancel_event = current_turn_cancel_event()
     background_level = get_background_level()
     background_allegro = get_background_allegro()
     background_record = get_background_record()
@@ -436,14 +499,13 @@ def execute_tool_with_timeout(
     )
     worker_thread.start()
 
-    if timeout_s is None:
-        finished.wait()
+    wait_result = _wait_for_tool_finish(finished, timeout_s, turn_cancel_event)
+    if wait_result == "finished":
         output, exit_code = _collect_outcome(outcome)
         return output, False, exit_code
-
-    if finished.wait(timeout_s):
-        output, exit_code = _collect_outcome(outcome)
-        return output, False, exit_code
+    if wait_result == "cancelled":
+        _stop_for_turn_cancel(tool_name, cancel_event, finished)
+        raise ToolCancelled()
 
     cancel_event.set()
     get_logger().info(
@@ -978,6 +1040,8 @@ def parse_and_execute_tools(
             output, timed_out, exit_code = execute_tool_with_timeout(
                 tool_name, tool_arguments, call_deadline, call_output_path
             )
+        except ToolCancelled:
+            raise
         except Exception as exc:
             if echo_errors:
                 print(f"  ! (Tool execution failed: {str(exc)[:64]})")

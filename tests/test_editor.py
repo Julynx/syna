@@ -1,4 +1,4 @@
-"""Tests for the line editor's operation validation and clean error messages."""
+"""Tests for the line editor's flat operations, validation, and error messages."""
 
 import sys
 import tempfile
@@ -6,7 +6,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
-from syna.capabilities.editor import edit_file
+from _runner import run_suite
+
+from syna.capabilities.editor import edit_file, read_file
 
 SAMPLE = "line one\nline two\nline three\n"
 
@@ -17,12 +19,17 @@ def _make_file():
     return path
 
 
-def _expect_value_error(operations, fragment):
+def _expect_value_error(operations, fragments):
     path = _make_file()
+    if isinstance(fragments, str):
+        fragments = [fragments]
     try:
         edit_file(path, operations)
     except ValueError as exc:
-        assert fragment in str(exc), str(exc)
+        message = str(exc)
+        assert "no changes were written" in message, message
+        for fragment in fragments:
+            assert fragment in message, message
     else:
         raise AssertionError(f"expected ValueError for {operations!r}")
     assert path.read_text(encoding="utf-8") == SAMPLE
@@ -32,18 +39,9 @@ def test_valid_edit_still_applies():
     path = _make_file()
     edit_file(
         path,
-        [
-            {
-                "name": "replace",
-                "args": {
-                    "line_num_or_range": [2, 2],
-                    "replace_with_lines": ["LINE TWO"],
-                },
-            }
-        ],
+        [{"operation": "replace", "line": [2, 2], "text": "LINE TWO"}],
     )
     assert path.read_text(encoding="utf-8") == "line one\nLINE TWO\nline three\n"
-    print("PASS valid edit applies")
 
 
 def test_valid_combined_operations_still_apply():
@@ -51,197 +49,306 @@ def test_valid_combined_operations_still_apply():
     edit_file(
         path,
         [
-            {
-                "name": "insert_above",
-                "args": {"line_num": 1, "insert_lines": ["header"]},
-            },
-            {
-                "name": "replace",
-                "args": {
-                    "line_num_or_range": [3, 3],
-                    "replace_with_lines": ["LINE THREE"],
-                },
-            },
+            {"operation": "insert_above", "line": 1, "text": "header"},
+            {"operation": "replace", "line": [3, 3], "text": "LINE THREE"},
         ],
     )
     assert (
         path.read_text(encoding="utf-8") == "header\nline one\nline two\nLINE THREE\n"
     )
-    print("PASS combined operations apply")
 
 
-def test_null_args_raises_clean_value_error():
-    _expect_value_error([{"name": "replace", "args": None}], "must be an object")
-    print("PASS null args raise clean ValueError (was TypeError)")
+def test_text_trailing_newline_is_ignored_and_embedded_newlines_split_lines():
+    path = _make_file()
+    edit_file(
+        path,
+        [
+            {"operation": "replace", "line": 2, "text": "TWO\nTWO-B\n"},
+            {"operation": "insert_above", "line": 4, "text": "tail-a\ntail-b\n"},
+        ],
+    )
+    assert path.read_text(encoding="utf-8") == (
+        "line one\nTWO\nTWO-B\nline three\ntail-a\ntail-b\n"
+    )
+
+
+def test_operations_must_be_an_array():
+    _expect_value_error(
+        {"operation": "delete", "line": 1},
+        [
+            "expected an array of operation objects; got a single object",
+            "one-element array",
+            '{"operation": "delete", "line": [45, 47]}',
+        ],
+    )
+
+
+def test_empty_operations_array_is_rejected():
+    _expect_value_error([], "must contain at least one operation object")
 
 
 def test_non_dict_operation_raises_clean_value_error():
-    _expect_value_error([["replace", {}]], "exactly the keys")
-    print("PASS non-dict operation raises clean ValueError")
-
-
-def test_multi_key_operation_raises_clean_value_error():
-    _expect_value_error([{"replace": {}, "delete": {}}], "exactly the keys")
-    print("PASS multi-key operation raises clean ValueError")
-
-
-def test_wrapped_shape_is_rejected():
-    """The old {"type": {payload}} envelope is gone; the shape error teaches.
-
-    The wrapped one-key shape caused 16 multi-key malformations in one
-    production log; the clean break means that shape is now an error,
-    not a tolerated alias.
-    """
     _expect_value_error(
-        [{"replace": {"line_num_or_range": [1, 1]}}],
-        "exactly the keys 'name' and 'args'",
+        [["replace", {}]],
+        "operations[0]: expected a flat operation object; got array",
     )
-    print("PASS the old wrapped shape is rejected with the shape error")
 
 
-def test_flat_payload_error_shows_the_shape():
-    """The flat-payload slip gets the name/args example, with a capped echo.
-
-    GLM-5.3-Flash produced `{"old_string": ..., "new_string": ...}` on 12
-    of 52 edit calls in one production session; the error must show the
-    correct shape.
-    """
+def test_missing_operation_with_matching_keys_names_the_operation():
     _expect_value_error(
         [{"old_string": "a", "new_string": "b"}],
-        "exactly the keys 'name' and 'args'",
+        [
+            "missing required key 'operation'",
+            "keys match the 'replace_string' operation",
+            '"operation": "replace_string"',
+        ],
+    )
+
+
+def test_missing_operation_with_unknown_keys_lists_received_keys():
+    _expect_value_error(
+        [{"foo": 1}],
+        ["missing required key 'operation'", "Received keys: 'foo'"],
+    )
+
+
+def test_nested_name_args_shape_is_rejected_with_flat_example():
+    _expect_value_error(
+        [
+            {
+                "name": "replace_string",
+                "args": {"old_string": "line two", "new_string": "X"},
+            }
+        ],
+        [
+            "nested 'name'/'args' operations are not accepted",
+            '{"operation": "replace_string", "old_string": "...", "new_string": "..."}',
+        ],
+    )
+
+
+def test_legacy_single_key_operation_is_rejected_with_flat_example():
+    _expect_value_error(
+        [{"replace": {"line": [1, 1], "text": "x"}}],
+        [
+            "operation payload is nested under 'replace'",
+            '{"operation": "replace", "line": [45, 47], "text": "..."}',
+        ],
+    )
+
+
+def test_unknown_and_non_string_operation_names():
+    _expect_value_error(
+        [{"operation": "frobnicate"}],
+        ["unknown operation 'frobnicate'", "Valid operation names: create"],
     )
     _expect_value_error(
-        [{"old_string": "a", "new_string": "b"}],
-        '{"name": "replace_string", "args": {"old_string": "...", "new_string": "..."}}',
+        [{"operation": 3}],
+        ["operations[0].operation: expected a string; got integer"],
     )
-    print("PASS flat payload error shows the shape example")
 
 
-def test_flat_payload_error_echo_is_capped():
-    """A huge payload echo must not flood the error result."""
+def test_legacy_field_names_get_specific_replacements():
+    _expect_value_error(
+        [
+            {
+                "operation": "replace",
+                "line_num_or_range": [1, 1],
+                "replace_with_lines": ["x"],
+            }
+        ],
+        [
+            "uses 'line' instead of 'line_num_or_range'",
+            "uses 'text' instead of 'replace_with_lines'",
+            "missing required key(s): line, text",
+        ],
+    )
+    _expect_value_error(
+        [{"operation": "create", "lines": ["x"]}],
+        ["uses 'text' instead of 'lines'"],
+    )
+
+
+def test_text_array_gets_specific_single_string_error():
+    _expect_value_error(
+        [{"operation": "replace", "line": 1, "text": ["a", "b"]}],
+        [
+            "operations[0].text: operation 'replace' expects a single string",
+            "got an array",
+            "embedded newlines",
+        ],
+    )
+
+
+def test_unexpected_key_names_the_owning_operation():
+    _expect_value_error(
+        [
+            {
+                "operation": "replace",
+                "line": 1,
+                "text": "x",
+                "old_string": "a",
+            }
+        ],
+        [
+            "operation 'replace' does not accept key 'old_string'",
+            "Allowed keys: operation, line, text",
+            "'old_string' belongs to operation 'replace_string'",
+        ],
+    )
+
+
+def test_missing_required_keys_are_all_reported():
+    _expect_value_error(
+        [{"operation": "replace", "line": 1}],
+        [
+            "missing required key(s): text",
+            "Required keys: operation, line, text",
+        ],
+    )
+    _expect_value_error(
+        [{"operation": "insert_above", "line": 1}],
+        ["missing required key(s): text"],
+    )
+
+
+def test_replace_string_field_type_errors():
+    _expect_value_error(
+        [{"operation": "replace_string", "old_string": "", "new_string": "x"}],
+        ["operations[0].old_string: must be a non-empty string"],
+    )
+    _expect_value_error(
+        [{"operation": "replace_string", "old_string": "a", "new_string": 4}],
+        ["operations[0].new_string: expected a string; got integer"],
+    )
+
+
+def test_line_field_errors_are_specific():
+    _expect_value_error(
+        [{"operation": "insert_above", "line": [1, 2], "text": "x"}],
+        ["insert_above accepts one 1-based line number, not a range"],
+    )
+    _expect_value_error(
+        [{"operation": "delete", "line": [3, 2]}],
+        ["invalid range [3, 2]: start 3 is after end 2"],
+    )
+    _expect_value_error(
+        [{"operation": "delete", "line": [1, 2, 3]}],
+        ["got an array of 3 items"],
+    )
+    _expect_value_error(
+        [{"operation": "delete", "line": ["1", "2"]}],
+        ["range entries must be integers"],
+    )
+    _expect_value_error(
+        [{"operation": "delete", "line": "1-2"}],
+        ["expected a 1-based line number or [start, end] range", "got string"],
+    )
+
+
+def test_out_of_bounds_lines_report_the_file_size():
+    _expect_value_error(
+        [{"operation": "insert_above", "line": 7, "text": "x"}],
+        ["insert_above line 7 is out of bounds", "file with 3 lines", "1..4"],
+    )
+    _expect_value_error(
+        [{"operation": "delete", "line": 4}],
+        ["operations[0]: line 4 is out of bounds", "file with 3 lines"],
+    )
+    _expect_value_error(
+        [{"operation": "delete", "line": [2, 5]}],
+        ["line range [2, 5] is out of bounds", "file with 3 lines"],
+    )
+
+
+def test_overlapping_ranges_are_rejected():
+    _expect_value_error(
+        [
+            {"operation": "replace", "line": [1, 2], "text": "x"},
+            {"operation": "delete", "line": [2, 3]},
+        ],
+        ["operations[1]: delete range [2, 3] overlaps previously edited", "[2]"],
+    )
+
+
+def test_create_must_be_the_only_operation():
+    _expect_value_error(
+        [
+            {"operation": "create", "text": "x"},
+            {"operation": "delete", "line": 1},
+        ],
+        ["operations[0]: 'create' must be the only operation", "got 2 operations"],
+    )
+
+
+def test_multiple_problems_are_reported_together():
+    _expect_value_error(
+        [
+            {"operation": "replace", "line": 1},
+            {"operation": "insert_above", "line": [1, 2], "text": "x"},
+        ],
+        [
+            "operations[0]: operation 'replace' is missing required key(s): text",
+            "operations[1].line: insert_above accepts one 1-based line number",
+        ],
+    )
+
+
+def test_large_payload_is_not_echoed_in_errors():
     try:
-        edit_file(_make_file(), [{"new_string": "x" * 5000, "old_string": "y"}])
+        edit_file(
+            _make_file(),
+            [{"old_string": "y", "new_string": "x" * 5000}],
+        )
     except ValueError as exc:
-        assert len(str(exc)) < 400, len(str(exc))
-        assert "x" * 200 not in str(exc)
+        message = str(exc)
+        assert len(message) < 400, len(message)
+        assert "x" * 200 not in message
     else:
         raise AssertionError("a flat payload must still be an error")
-    print("PASS flat payload error echo is capped")
-
-
-def test_missing_required_key_raises_clean_value_error():
-    _expect_value_error(
-        [{"name": "replace", "args": {"line_num_or_range": [1, 1]}}],
-        "missing required key",
-    )
-    _expect_value_error(
-        [{"name": "insert_above", "args": {"line_num": 1}}], "missing required key"
-    )
-    print("PASS missing args keys raise clean ValueError")
-
-
-def test_unknown_operation_type_raises_clean_value_error():
-    _expect_value_error(
-        [{"name": "frobnicate", "args": {}}], "Unknown edit operation type"
-    )
-    print("PASS unknown operation type raises clean ValueError")
 
 
 def test_crlf_newline_style_is_preserved():
     path = _make_file()
     path.write_bytes(b"line one\r\nline two\r\nline three\r\n")
-    edit_file(
-        path,
-        [
-            {
-                "name": "replace",
-                "args": {
-                    "line_num_or_range": [2, 2],
-                    "replace_with_lines": ["LINE TWO"],
-                },
-            }
-        ],
-    )
-    assert path.read_bytes() == b"line one\r\nLINE TWO\r\nline three\r\n", (
-        "a CRLF file must stay CRLF; forcing LF rewrites files the task"
-        " never meant to touch"
-    )
-    print("PASS CRLF newline style preserved")
+    edit_file(path, [{"operation": "replace", "line": [2, 2], "text": "LINE TWO"}])
+    assert path.read_bytes() == b"line one\r\nLINE TWO\r\nline three\r\n"
 
 
 def test_missing_trailing_newline_is_preserved():
     path = _make_file()
     path.write_text("line one\nline two\nline three", encoding="utf-8")
-    edit_file(
-        path,
-        [
-            {
-                "name": "replace",
-                "args": {
-                    "line_num_or_range": [1, 1],
-                    "replace_with_lines": ["LINE ONE"],
-                },
-            }
-        ],
-    )
-    assert path.read_text(encoding="utf-8") == "LINE ONE\nline two\nline three", (
-        "a file without a trailing newline must not grow one"
-    )
-    print("PASS missing trailing newline preserved")
+    edit_file(path, [{"operation": "replace", "line": [1, 1], "text": "LINE ONE"}])
+    assert path.read_text(encoding="utf-8") == "LINE ONE\nline two\nline three"
+
+
+def test_deleting_every_line_writes_an_empty_file():
+    path = _make_file()
+    edit_file(path, [{"operation": "delete", "line": [1, 3]}])
+    assert path.read_bytes() == b""
 
 
 def test_non_utf8_bytes_survive_an_unrelated_edit():
     path = _make_file()
     path.write_bytes(b"caf\xe9 menu\nline two\nline three\n")
-    edit_file(
-        path,
-        [
-            {
-                "name": "replace",
-                "args": {
-                    "line_num_or_range": [3, 3],
-                    "replace_with_lines": ["LINE THREE"],
-                },
-            }
-        ],
-    )
-    assert path.read_bytes() == b"caf\xe9 menu\nline two\nLINE THREE\n", (
-        "bytes that are not valid UTF-8 must round-trip untouched on an"
-        " unrelated edit; errors='replace' corrupted them to U+FFFD"
-    )
-    print("PASS non-UTF-8 bytes survive unrelated edits")
+    edit_file(path, [{"operation": "replace", "line": [3, 3], "text": "LINE THREE"}])
+    assert path.read_bytes() == b"caf\xe9 menu\nline two\nLINE THREE\n"
 
 
 def test_line_numbers_match_grep_numbering():
-    from syna.capabilities.editor import read_file
-
     path = _make_file()
     path.write_bytes(b"one\ntwo\n\x0cthree has a form feed\nfour\n")
     numbered = read_file(path)
-    assert "3  \x0cthree has a form feed" in numbered, (
-        "form feeds must not start a new line; splitlines() numbered them"
-        " differently from grep -n, sending edits to the wrong line"
-    )
+    assert "3  \x0cthree has a form feed" in numbered
     assert "4  four" in numbered
-    print("PASS line numbering matches grep -n on form feeds")
 
 
 def test_read_file_reports_the_total_line_count():
-    """The first line of a read states the file's total line count.
-
-    The model can size a follow-up window (or decide the file is fully
-    visible) without re-reading or counting.
-    """
-    from syna.capabilities.editor import read_file
-
     path = _make_file()
     numbered = read_file(path)
-    first_line = numbered.split("\n")[0]
-    assert first_line == "[3 lines]", first_line
-    assert "1  line one" in numbered
-
+    assert numbered.split("\n")[0] == "[3 lines]"
     partial = read_file(path, start=2, limit=1)
-    assert partial.split("\n")[0] == "[3 lines]", "the count covers the file"
+    assert partial.split("\n")[0] == "[3 lines]"
     assert "2  line two" in partial
     assert "3  line three" not in partial
 
@@ -252,39 +359,34 @@ def test_replace_string_swaps_the_unique_match():
         path,
         [
             {
-                "name": "replace_string",
-                "args": {"old_string": "line two", "new_string": "LINE TWO"},
+                "operation": "replace_string",
+                "old_string": "line two",
+                "new_string": "LINE TWO",
             }
         ],
     )
     assert path.read_text(encoding="utf-8") == "line one\nLINE TWO\nline three\n"
-    print("PASS replace_string swaps the unique match")
 
 
 def test_replace_string_requires_exactly_one_match():
     _expect_value_error(
+        [{"operation": "replace_string", "old_string": "line", "new_string": "text"}],
         [
-            {
-                "name": "replace_string",
-                "args": {"old_string": "line", "new_string": "text"},
-            }
+            "operations[0] (replace_string) found 3 matches",
+            "at lines 1, 2, 3",
+            "include more surrounding text",
         ],
-        "found 3 matches",
     )
     _expect_value_error(
         [
             {
-                "name": "replace_string",
-                "args": {"old_string": "absent text", "new_string": "x"},
+                "operation": "replace_string",
+                "old_string": "absent text",
+                "new_string": "x",
             }
         ],
-        "found 0 matches",
+        ["found 0 matches", "without the line-number prefix"],
     )
-    path = _make_file()
-    assert path.read_text(encoding="utf-8") == SAMPLE, (
-        "a failed replace_string must leave the file untouched"
-    )
-    print("PASS replace_string enforces the exactly-one-match rule")
 
 
 def test_replace_string_sees_the_result_of_line_operations():
@@ -292,44 +394,28 @@ def test_replace_string_sees_the_result_of_line_operations():
     edit_file(
         path,
         [
+            {"operation": "insert_above", "line": 4, "text": "unique tail line"},
             {
-                "name": "insert_above",
-                "args": {"line_num": 4, "insert_lines": ["unique tail line"]},
-            },
-            {
-                "name": "replace_string",
-                "args": {
-                    "old_string": "unique tail line",
-                    "new_string": "unique tail line, edited",
-                },
+                "operation": "replace_string",
+                "old_string": "unique tail line",
+                "new_string": "unique tail line, edited",
             },
         ],
     )
     assert path.read_text(encoding="utf-8") == (
         "line one\nline two\nline three\nunique tail line, edited\n"
-    ), "a replace_string must apply after the batch's line operations"
-    print("PASS replace_string composes with line operations")
+    )
 
 
 def test_edit_file_returns_unified_diff():
     path = _make_file()
     diff = edit_file(
-        path,
-        [
-            {
-                "name": "replace",
-                "args": {
-                    "line_num_or_range": [2, 2],
-                    "replace_with_lines": ["LINE TWO"],
-                },
-            }
-        ],
+        path, [{"operation": "replace", "line": [2, 2], "text": "LINE TWO"}]
     )
     assert diff.startswith("--- before"), diff
     assert "-line two" in diff, diff
     assert "+LINE TWO" in diff, diff
     assert "line one" in diff and "line three" in diff, diff
-    print("PASS edit_file returns the applied unified diff")
 
 
 def test_noop_replace_string_returns_empty_diff():
@@ -338,28 +424,25 @@ def test_noop_replace_string_returns_empty_diff():
         path,
         [
             {
-                "name": "replace_string",
-                "args": {"old_string": "line two", "new_string": "line two"},
+                "operation": "replace_string",
+                "old_string": "line two",
+                "new_string": "line two",
             }
         ],
     )
     assert diff == "", diff
     assert path.read_text(encoding="utf-8") == SAMPLE
-    print("PASS no-change edit returns an empty diff")
 
 
 def test_large_diff_is_bounded_head_and_tail():
     path = Path(tempfile.mkdtemp(prefix="syna-editor-test-"), "large.txt")
     path.write_text("".join(f"keep {i}\n" for i in range(1, 1001)), encoding="utf-8")
-    diff = edit_file(
-        path, [{"name": "delete", "args": {"line_num_or_range": [3, 998]}}]
-    )
+    diff = edit_file(path, [{"operation": "delete", "line": [3, 998]}])
     assert "[... " in diff and "characters omitted ...]" in diff, diff[-200:]
     assert diff.startswith("--- before"), diff[:60]
     assert "-keep 3" in diff, diff[:200]
     assert "keep 1000" in diff, diff[-200:]
     assert len(diff) < 2200, len(diff)
-    print("PASS large diff is bounded to a head-and-tail view")
 
 
 def test_replace_string_change_appears_in_diff():
@@ -368,14 +451,14 @@ def test_replace_string_change_appears_in_diff():
         path,
         [
             {
-                "name": "replace_string",
-                "args": {"old_string": "line two", "new_string": "LINE TWO"},
+                "operation": "replace_string",
+                "old_string": "line two",
+                "new_string": "LINE TWO",
             }
         ],
     )
     assert "-line two" in diff, diff
     assert "+LINE TWO" in diff, diff
-    print("PASS replace_string change appears in the diff")
 
 
 def test_combined_diff_includes_line_and_string_operations():
@@ -383,49 +466,59 @@ def test_combined_diff_includes_line_and_string_operations():
     diff = edit_file(
         path,
         [
+            {"operation": "replace", "line": [1, 1], "text": "ONE"},
             {
-                "name": "replace",
-                "args": {
-                    "line_num_or_range": [1, 1],
-                    "replace_with_lines": ["ONE"],
-                },
-            },
-            {
-                "name": "replace_string",
-                "args": {"old_string": "line three", "new_string": "LINE THREE"},
+                "operation": "replace_string",
+                "old_string": "line three",
+                "new_string": "LINE THREE",
             },
         ],
     )
     assert "-line one" in diff and "+ONE" in diff, diff
     assert "-line three" in diff and "+LINE THREE" in diff, diff
-    print("PASS combined diff includes line and string operations")
 
 
 def main():
-    test_valid_edit_still_applies()
-    test_valid_combined_operations_still_apply()
-    test_edit_file_returns_unified_diff()
-    test_replace_string_change_appears_in_diff()
-    test_combined_diff_includes_line_and_string_operations()
-    test_noop_replace_string_returns_empty_diff()
-    test_large_diff_is_bounded_head_and_tail()
-    test_null_args_raises_clean_value_error()
-    test_non_dict_operation_raises_clean_value_error()
-    test_multi_key_operation_raises_clean_value_error()
-    test_wrapped_shape_is_rejected()
-    test_flat_payload_error_shows_the_shape()
-    test_flat_payload_error_echo_is_capped()
-    test_missing_required_key_raises_clean_value_error()
-    test_unknown_operation_type_raises_clean_value_error()
-    test_crlf_newline_style_is_preserved()
-    test_missing_trailing_newline_is_preserved()
-    test_non_utf8_bytes_survive_an_unrelated_edit()
-    test_line_numbers_match_grep_numbering()
-    test_read_file_reports_the_total_line_count()
-    test_replace_string_swaps_the_unique_match()
-    test_replace_string_requires_exactly_one_match()
-    test_replace_string_sees_the_result_of_line_operations()
-    print("ALL EDITOR TESTS PASSED")
+    run_suite(
+        [
+            test_valid_edit_still_applies,
+            test_valid_combined_operations_still_apply,
+            test_text_trailing_newline_is_ignored_and_embedded_newlines_split_lines,
+            test_operations_must_be_an_array,
+            test_empty_operations_array_is_rejected,
+            test_non_dict_operation_raises_clean_value_error,
+            test_missing_operation_with_matching_keys_names_the_operation,
+            test_missing_operation_with_unknown_keys_lists_received_keys,
+            test_nested_name_args_shape_is_rejected_with_flat_example,
+            test_legacy_single_key_operation_is_rejected_with_flat_example,
+            test_unknown_and_non_string_operation_names,
+            test_legacy_field_names_get_specific_replacements,
+            test_text_array_gets_specific_single_string_error,
+            test_unexpected_key_names_the_owning_operation,
+            test_missing_required_keys_are_all_reported,
+            test_replace_string_field_type_errors,
+            test_line_field_errors_are_specific,
+            test_out_of_bounds_lines_report_the_file_size,
+            test_overlapping_ranges_are_rejected,
+            test_create_must_be_the_only_operation,
+            test_multiple_problems_are_reported_together,
+            test_large_payload_is_not_echoed_in_errors,
+            test_crlf_newline_style_is_preserved,
+            test_missing_trailing_newline_is_preserved,
+            test_deleting_every_line_writes_an_empty_file,
+            test_non_utf8_bytes_survive_an_unrelated_edit,
+            test_line_numbers_match_grep_numbering,
+            test_read_file_reports_the_total_line_count,
+            test_replace_string_swaps_the_unique_match,
+            test_replace_string_requires_exactly_one_match,
+            test_replace_string_sees_the_result_of_line_operations,
+            test_edit_file_returns_unified_diff,
+            test_noop_replace_string_returns_empty_diff,
+            test_large_diff_is_bounded_head_and_tail,
+            test_replace_string_change_appears_in_diff,
+            test_combined_diff_includes_line_and_string_operations,
+        ]
+    )
 
 
 if __name__ == "__main__":
