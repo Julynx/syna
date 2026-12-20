@@ -388,7 +388,7 @@ function openRewindModal(id) {
   );
   modal.appendChild(choice("Cancel", null));
   backdrop.appendChild(modal);
-  backdrop.addEventListener("click", (event) => {
+  backdrop.addEventListener("pointerdown", (event) => {
     if (event.target === backdrop) close();
   });
   document.body.appendChild(backdrop);
@@ -2545,7 +2545,7 @@ function openBackgroundModal(kind, id) {
   idEl.textContent = id;
   iconEl.textContent = kind === "process" ? "terminal" : "account_tree";
   closeBtn.addEventListener("click", closeBackgroundModal);
-  backdrop.addEventListener("click", (e) => {
+  backdrop.addEventListener("pointerdown", (e) => {
     if (e.target === backdrop) closeBackgroundModal();
   });
   stopBtn.addEventListener("click", () => sendBgStop(kind, id, stopBtn));
@@ -2727,7 +2727,7 @@ function openBackgroundListModal() {
       tab.classList.toggle("active", tab.dataset.kind === bgListModal.kind);
   }
   closeBtn.addEventListener("click", closeBackgroundListModal);
-  backdrop.addEventListener("click", (e) => {
+  backdrop.addEventListener("pointerdown", (e) => {
     if (e.target === backdrop) closeBackgroundListModal();
   });
   const refresh = async () => {
@@ -3427,7 +3427,7 @@ async function openSettingsModal() {
   modal.appendChild(footer);
 
   backdrop.appendChild(modal);
-  backdrop.addEventListener("click", (e) => {
+  backdrop.addEventListener("pointerdown", (e) => {
     if (e.target === backdrop) closeSettingsModal();
   });
 
