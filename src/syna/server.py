@@ -99,6 +99,7 @@ from .pod_init import shared_copy_notice
 from .pod_io import pod_copy_from
 from .protocol.channel import harness_notice, unwrap_channel, wrap_channel
 from .remote_access import load_remote_access
+from .remote_gateway import start_remote_gateway
 from .runtime import (
     configure_runtime,
     is_unleashed,
@@ -1624,6 +1625,8 @@ def _remote_owner_allowed(host_header: str, login_header: str) -> bool:
     and do not need the header.
     """
     if REMOTE_ACCESS is None or not REMOTE_ACCESS.is_remote_host(host_header):
+        return True
+    if not REMOTE_ACCESS.requires_identity():
         return True
     return REMOTE_ACCESS.is_owner(login_header)
 
@@ -3185,11 +3188,15 @@ def main():
 
         threading.Thread(target=open_browser, daemon=True).start()
 
+    remote_gateway = None
     try:
+        remote_gateway = start_remote_gateway(get_env(), port)
         run_server(host=host, port=port)
     except KeyboardInterrupt:
         pass
     finally:
+        if remote_gateway is not None:
+            remote_gateway.stop()
         try:
             logger.info("Shutting down Syna server, cleaning up...")
             shutdown_all_sessions()

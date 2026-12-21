@@ -10,7 +10,12 @@ from _runner import run_suite
 from fastapi.testclient import TestClient
 
 from syna import server
-from syna.remote_access import REMOTE_OWNER_ENV, REMOTE_URL_ENV, load_remote_access
+from syna.remote_access import (
+    REMOTE_OWNER_ENV,
+    REMOTE_TRUSTED_PROXY_ENV,
+    REMOTE_URL_ENV,
+    load_remote_access,
+)
 from syna.server import SessionRecord
 
 REMOTE_HOST = "laptop.tailnet.ts.net"
@@ -22,6 +27,12 @@ LOCAL_HOST = {"Host": "127.0.0.1:8000"}
 def _remote_access():
     return load_remote_access(
         {REMOTE_URL_ENV: REMOTE_ORIGIN, REMOTE_OWNER_ENV: REMOTE_OWNER}
+    )
+
+
+def _remote_proxy_access():
+    return load_remote_access(
+        {REMOTE_URL_ENV: REMOTE_ORIGIN, REMOTE_TRUSTED_PROXY_ENV: "1"}
     )
 
 
@@ -124,6 +135,22 @@ def test_remote_requests_still_need_the_session_token(monkeypatch):
     assert allowed.status_code == 404
 
 
+def test_remote_trusted_proxy_accepts_remote_host_without_identity(monkeypatch):
+    monkeypatch.setattr(server, "AUTH_TOKEN", "secret123")
+    monkeypatch.setattr(server, "REMOTE_ACCESS", _remote_proxy_access())
+    client = TestClient(server.app)
+
+    allowed = client.get("/", headers=_remote_headers())
+    lookalike = client.get(
+        "/",
+        headers={"Host": f"{REMOTE_HOST}.evil.example", "X-Syna-Token": "secret123"},
+    )
+
+    assert allowed.status_code == 200
+    assert "secret123" in allowed.text
+    assert lookalike.status_code == 403
+
+
 def test_remote_host_lookalike_is_rejected(monkeypatch):
     monkeypatch.setattr(server, "AUTH_TOKEN", "secret123")
     monkeypatch.setattr(server, "REMOTE_ACCESS", _remote_access())
@@ -195,6 +222,7 @@ def main():
             test_load_remote_access_rejects_unsafe_values,
             test_remote_requests_require_the_configured_owner,
             test_remote_requests_still_need_the_session_token,
+            test_remote_trusted_proxy_accepts_remote_host_without_identity,
             test_remote_host_lookalike_is_rejected,
             test_local_requests_do_not_need_the_remote_identity,
             test_remote_websocket_requires_owner_and_pinned_origin,
