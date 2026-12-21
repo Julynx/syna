@@ -23,6 +23,24 @@ header {
   margin-left: auto;
 }
 
+.header-menu {
+  display: contents;
+}
+
+#menu-btn {
+  display: none;
+  margin-left: auto;
+}
+
+.action-icon {
+  display: grid;
+  place-items: center;
+}
+
+.action-label {
+  display: none;
+}
+
 header:has(.usage-chip:not([hidden])) .header-actions {
   margin-left: 0;
 }
@@ -236,4 +254,91 @@ header:has(.usage-chip:not([hidden])) .header-actions {
 }
 body.dragging #drop-overlay {
   opacity: 1;
+}
+
+@media (max-width: 640px) {
+  header {
+    padding: 10px 14px;
+  }
+
+  #menu-btn {
+    display: grid;
+    width: 38px;
+    height: 38px;
+    margin-left: auto;
+    flex: none;
+  }
+
+  .header-menu {
+    position: absolute;
+    top: calc(100% + 8px);
+    right: 12px;
+    left: 12px;
+    z-index: 20;
+    display: none;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 4px;
+    padding: 10px;
+    border: 1px solid var(--glass-line);
+    border-radius: 16px;
+    background-color: var(--surface-strong);
+    background-image: var(--frost);
+    backdrop-filter: blur(var(--blur)) saturate(var(--saturate));
+    -webkit-backdrop-filter: blur(var(--blur)) saturate(var(--saturate));
+    box-shadow: var(--glass-shadow);
+    max-height: calc(100dvh - 82px);
+    overflow-y: auto;
+  }
+
+  .header-menu.open {
+    display: flex;
+  }
+
+  .header-menu .usage-chip:not([hidden]) {
+    width: 100%;
+    margin-left: 0;
+    justify-content: center;
+    padding: 10px 12px;
+    border-radius: 12px;
+    background-color: var(--surface-soft);
+  }
+
+  #header-menu .header-actions {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 2px;
+    width: 100%;
+    margin-left: 0;
+  }
+
+  #header-menu .icon-btn {
+    width: 100%;
+    height: 44px;
+    display: flex;
+    align-items: center;
+    justify-content: flex-start;
+    gap: 10px;
+    padding: 0 10px;
+    border-radius: 10px;
+    color: var(--text);
+    text-align: left;
+  }
+
+  #header-menu .icon-btn:hover {
+    background: var(--surface-soft);
+  }
+
+  #header-menu .action-icon {
+    width: 20px;
+    height: 20px;
+    flex: none;
+  }
+
+  #header-menu .action-label {
+    display: inline;
+    font-size: 13px;
+    font-weight: 500;
+  }
 }

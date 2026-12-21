@@ -751,6 +751,7 @@ footer {
   max-width: 880px;
   margin: 6px auto 0;
   text-align: center;
+  text-wrap: balance;
   font-style: italic;
   font-size: 11px;
   color: var(--muted);

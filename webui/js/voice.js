@@ -562,7 +562,10 @@ const Voice = (() => {
   }
 
   micBtn.innerHTML = ICONS.mic + ICONS.micOff;
-  voiceBtn.innerHTML = ICONS.speakerOn + ICONS.speakerOff;
+  const voiceIcon = ICONS.speakerOn + ICONS.speakerOff;
+  const voiceIconTarget = voiceBtn.querySelector(".action-icon");
+  if (voiceIconTarget) voiceIconTarget.innerHTML = voiceIcon;
+  else voiceBtn.innerHTML = voiceIcon;
   paint();
 
   voiceBtn.addEventListener("click", () => {

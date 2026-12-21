@@ -8,6 +8,8 @@ const allegroBtn = document.getElementById("allegro-btn");
 const newchatBtn = document.getElementById("newchat-btn");
 const settingsBtn = document.getElementById("settings-btn");
 const bgBtn = document.getElementById("bg-btn");
+const menuBtn = document.getElementById("menu-btn");
+const headerMenu = document.getElementById("header-menu");
 const fileInput = document.getElementById("file-input");
 const usageChip = document.getElementById("usage-chip");
 const statusRow = document.createElement("div");
@@ -52,6 +54,19 @@ function withToken(url) {
     encodeURIComponent(AUTH_TOKEN)
   );
 }
+
+const MOBILE_INPUT_QUERY = window.matchMedia("(max-width: 640px)");
+const MOBILE_INPUT_PLACEHOLDER = "Message Syna...";
+const DESKTOP_INPUT_PLACEHOLDER = "Message Syna... (/help to view commands)";
+
+function updateInputPlaceholder() {
+  input.placeholder = MOBILE_INPUT_QUERY.matches
+    ? MOBILE_INPUT_PLACEHOLDER
+    : DESKTOP_INPUT_PLACEHOLDER;
+}
+
+updateInputPlaceholder();
+MOBILE_INPUT_QUERY.addEventListener("change", updateInputPlaceholder);
 
 function authHeaders(extra) {
   return AUTH_TOKEN
@@ -110,6 +125,7 @@ const GLYPH = (name, cls) =>
   "</span>";
 
 const ICONS = {
+  menu: GLYPH("menu"),
   settings: GLYPH("tune"),
   close: GLYPH("close"),
   reset: GLYPH("restart_alt"),
@@ -3437,17 +3453,52 @@ async function openSettingsModal() {
   });
 }
 
+function setActionIcon(button, iconHtml) {
+  if (!button) return;
+  const target = button.querySelector(".action-icon");
+  if (target) target.innerHTML = iconHtml;
+  else button.innerHTML = iconHtml;
+}
+
+function setMenuOpen(open) {
+  if (!menuBtn || !headerMenu) return;
+  headerMenu.classList.toggle("open", open);
+  menuBtn.setAttribute("aria-expanded", String(open));
+  menuBtn.setAttribute("aria-label", open ? "Close menu" : "Open menu");
+  menuBtn.innerHTML = open ? ICONS.close : ICONS.menu;
+}
+
 attachBtn.innerHTML = ICONS.clip;
-newchatBtn.innerHTML = ICONS.newchat;
+setActionIcon(newchatBtn, ICONS.newchat);
 if (APP_VERSION)
   document.getElementById("brand-version").textContent = "v" + APP_VERSION;
 if (settingsBtn) {
-  settingsBtn.innerHTML = ICONS.settings;
+  setActionIcon(settingsBtn, ICONS.settings);
   settingsBtn.addEventListener("click", openSettingsModal);
 }
 if (bgBtn) {
-  bgBtn.innerHTML = ICONS.work;
+  setActionIcon(bgBtn, ICONS.work);
   bgBtn.addEventListener("click", openBackgroundListModal);
+}
+if (menuBtn && headerMenu) {
+  menuBtn.innerHTML = ICONS.menu;
+  menuBtn.addEventListener("click", (event) => {
+    event.stopPropagation();
+    setMenuOpen(!headerMenu.classList.contains("open"));
+  });
+  headerMenu.addEventListener("click", (event) => {
+    if (event.target.closest("button")) setMenuOpen(false);
+  });
+  document.addEventListener("click", (event) => {
+    if (!headerMenu.classList.contains("open")) return;
+    if (headerMenu.contains(event.target) || menuBtn.contains(event.target)) {
+      return;
+    }
+    setMenuOpen(false);
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") setMenuOpen(false);
+  });
 }
 startBgListPolling();
 setSendState();

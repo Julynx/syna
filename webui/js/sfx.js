@@ -452,9 +452,12 @@ const Sfx = (() => {
 (function () {
   const btn = document.getElementById("sound-btn");
   const paint = () => btn.classList.toggle("muted", !Sfx.on);
-  btn.innerHTML =
+  const iconHtml =
     '<span class="material-symbols-outlined s-on">volume_up</span>' +
     '<span class="material-symbols-outlined s-off">volume_off</span>';
+  const iconTarget = btn.querySelector(".action-icon");
+  if (iconTarget) iconTarget.innerHTML = iconHtml;
+  else btn.innerHTML = iconHtml;
   paint();
   btn.addEventListener("click", () => {
     Sfx.setOn(!Sfx.on);

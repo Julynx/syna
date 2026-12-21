@@ -21,45 +21,72 @@
         ><img class="brand-logo" src="vendor/syna-logo.png" alt="Syna"
         /><span class="brand-version" id="brand-version"></span
       ></span>
-      <div
-        id="usage-chip"
-        class="usage-chip"
-        title="Session context use and cost"
-        hidden
-      ></div>
-      <div class="header-actions">
-        <button
-          id="bg-btn"
-          class="icon-btn"
-          title="Processes and subagents"
-          aria-label="Processes and subagents"
+      <div class="header-menu" id="header-menu">
+        <div
+          id="usage-chip"
+          class="usage-chip"
+          title="Session context use and cost"
           hidden
-        ></button>
-        <button
-          id="settings-btn"
-          class="icon-btn"
-          title="Settings"
-          aria-label="Settings"
-        ></button>
-        <button
-          id="sound-btn"
-          class="icon-btn"
-          title="Toggle sound effects"
-          aria-label="Toggle sound effects"
-        ></button>
-        <button
-          id="voice-btn"
-          class="icon-btn"
-          title="Voice mode"
-          aria-label="Toggle voice mode"
-        ></button>
-        <button
-          id="newchat-btn"
-          class="icon-btn"
-          title="New chat"
-          aria-label="Start a new chat"
-        ></button>
+        ></div>
+        <div class="header-actions">
+          <button
+            id="bg-btn"
+            class="icon-btn"
+            title="Processes and subagents"
+            aria-label="Processes and subagents"
+            hidden
+          >
+            <span class="action-icon"></span>
+            <span class="action-label">Processes and subagents</span>
+          </button>
+          <button
+            id="settings-btn"
+            class="icon-btn"
+            title="Settings"
+            aria-label="Settings"
+          >
+            <span class="action-icon"></span>
+            <span class="action-label">Settings</span>
+          </button>
+          <button
+            id="sound-btn"
+            class="icon-btn"
+            title="Toggle sound effects"
+            aria-label="Toggle sound effects"
+          >
+            <span class="action-icon"></span>
+            <span class="action-label">Sound effects</span>
+          </button>
+          <button
+            id="voice-btn"
+            class="icon-btn"
+            title="Voice mode"
+            aria-label="Toggle voice mode"
+          >
+            <span class="action-icon"></span>
+            <span class="action-label">Voice mode</span>
+          </button>
+          <button
+            id="newchat-btn"
+            class="icon-btn"
+            title="New chat"
+            aria-label="Start a new chat"
+          >
+            <span class="action-icon"></span>
+            <span class="action-label">New chat</span>
+          </button>
+        </div>
       </div>
+      <button
+        id="menu-btn"
+        class="icon-btn menu-btn"
+        type="button"
+        title="Menu"
+        aria-label="Open menu"
+        aria-haspopup="true"
+        aria-expanded="false"
+        aria-controls="header-menu"
+      ></button>
     </header>
     <div id="banner">
       Cannot reach the Syna server. Retrying... (start it with "uv run

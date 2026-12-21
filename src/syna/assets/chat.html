@@ -323,6 +323,24 @@ header {
   margin-left: auto;
 }
 
+.header-menu {
+  display: contents;
+}
+
+#menu-btn {
+  display: none;
+  margin-left: auto;
+}
+
+.action-icon {
+  display: grid;
+  place-items: center;
+}
+
+.action-label {
+  display: none;
+}
+
 header:has(.usage-chip:not([hidden])) .header-actions {
   margin-left: 0;
 }
@@ -536,6 +554,93 @@ header:has(.usage-chip:not([hidden])) .header-actions {
 }
 body.dragging #drop-overlay {
   opacity: 1;
+}
+
+@media (max-width: 640px) {
+  header {
+    padding: 10px 14px;
+  }
+
+  #menu-btn {
+    display: grid;
+    width: 38px;
+    height: 38px;
+    margin-left: auto;
+    flex: none;
+  }
+
+  .header-menu {
+    position: absolute;
+    top: calc(100% + 8px);
+    right: 12px;
+    left: 12px;
+    z-index: 20;
+    display: none;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 4px;
+    padding: 10px;
+    border: 1px solid var(--glass-line);
+    border-radius: 16px;
+    background-color: var(--surface-strong);
+    background-image: var(--frost);
+    backdrop-filter: blur(var(--blur)) saturate(var(--saturate));
+    -webkit-backdrop-filter: blur(var(--blur)) saturate(var(--saturate));
+    box-shadow: var(--glass-shadow);
+    max-height: calc(100dvh - 82px);
+    overflow-y: auto;
+  }
+
+  .header-menu.open {
+    display: flex;
+  }
+
+  .header-menu .usage-chip:not([hidden]) {
+    width: 100%;
+    margin-left: 0;
+    justify-content: center;
+    padding: 10px 12px;
+    border-radius: 12px;
+    background-color: var(--surface-soft);
+  }
+
+  #header-menu .header-actions {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 2px;
+    width: 100%;
+    margin-left: 0;
+  }
+
+  #header-menu .icon-btn {
+    width: 100%;
+    height: 44px;
+    display: flex;
+    align-items: center;
+    justify-content: flex-start;
+    gap: 10px;
+    padding: 0 10px;
+    border-radius: 10px;
+    color: var(--text);
+    text-align: left;
+  }
+
+  #header-menu .icon-btn:hover {
+    background: var(--surface-soft);
+  }
+
+  #header-menu .action-icon {
+    width: 20px;
+    height: 20px;
+    flex: none;
+  }
+
+  #header-menu .action-label {
+    display: inline;
+    font-size: 13px;
+    font-weight: 500;
+  }
 }
 
 </style> <style>
@@ -805,6 +910,12 @@ body.dragging #drop-overlay {
   .bubble.model .copy-btn {
     opacity: 1;
     pointer-events: auto;
+  }
+}
+
+@media (max-width: 640px) {
+  .bubble.model {
+    padding-top: 42px;
   }
 }
 
@@ -2580,6 +2691,7 @@ footer {
   max-width: 880px;
   margin: 6px auto 0;
   text-align: center;
+  text-wrap: balance;
   font-style: italic;
   font-size: 11px;
   color: var(--muted);
@@ -2684,45 +2796,72 @@ body.voice-off #mic-btn {
         ><img class="brand-logo" src="vendor/syna-logo.png" alt="Syna"
         /><span class="brand-version" id="brand-version"></span
       ></span>
-      <div
-        id="usage-chip"
-        class="usage-chip"
-        title="Session context use and cost"
-        hidden
-      ></div>
-      <div class="header-actions">
-        <button
-          id="bg-btn"
-          class="icon-btn"
-          title="Processes and subagents"
-          aria-label="Processes and subagents"
+      <div class="header-menu" id="header-menu">
+        <div
+          id="usage-chip"
+          class="usage-chip"
+          title="Session context use and cost"
           hidden
-        ></button>
-        <button
-          id="settings-btn"
-          class="icon-btn"
-          title="Settings"
-          aria-label="Settings"
-        ></button>
-        <button
-          id="sound-btn"
-          class="icon-btn"
-          title="Toggle sound effects"
-          aria-label="Toggle sound effects"
-        ></button>
-        <button
-          id="voice-btn"
-          class="icon-btn"
-          title="Voice mode"
-          aria-label="Toggle voice mode"
-        ></button>
-        <button
-          id="newchat-btn"
-          class="icon-btn"
-          title="New chat"
-          aria-label="Start a new chat"
-        ></button>
+        ></div>
+        <div class="header-actions">
+          <button
+            id="bg-btn"
+            class="icon-btn"
+            title="Processes and subagents"
+            aria-label="Processes and subagents"
+            hidden
+          >
+            <span class="action-icon"></span>
+            <span class="action-label">Processes and subagents</span>
+          </button>
+          <button
+            id="settings-btn"
+            class="icon-btn"
+            title="Settings"
+            aria-label="Settings"
+          >
+            <span class="action-icon"></span>
+            <span class="action-label">Settings</span>
+          </button>
+          <button
+            id="sound-btn"
+            class="icon-btn"
+            title="Toggle sound effects"
+            aria-label="Toggle sound effects"
+          >
+            <span class="action-icon"></span>
+            <span class="action-label">Sound effects</span>
+          </button>
+          <button
+            id="voice-btn"
+            class="icon-btn"
+            title="Voice mode"
+            aria-label="Toggle voice mode"
+          >
+            <span class="action-icon"></span>
+            <span class="action-label">Voice mode</span>
+          </button>
+          <button
+            id="newchat-btn"
+            class="icon-btn"
+            title="New chat"
+            aria-label="Start a new chat"
+          >
+            <span class="action-icon"></span>
+            <span class="action-label">New chat</span>
+          </button>
+        </div>
       </div>
+      <button
+        id="menu-btn"
+        class="icon-btn menu-btn"
+        type="button"
+        title="Menu"
+        aria-label="Open menu"
+        aria-haspopup="true"
+        aria-expanded="false"
+        aria-controls="header-menu"
+      ></button>
     </header>
     <div id="banner">
       Cannot reach the Syna server. Retrying... (start it with "uv run
@@ -3449,9 +3588,12 @@ const Sfx = (() => {
 (function () {
   const btn = document.getElementById("sound-btn");
   const paint = () => btn.classList.toggle("muted", !Sfx.on);
-  btn.innerHTML =
+  const iconHtml =
     '<span class="material-symbols-outlined s-on">volume_up</span>' +
     '<span class="material-symbols-outlined s-off">volume_off</span>';
+  const iconTarget = btn.querySelector(".action-icon");
+  if (iconTarget) iconTarget.innerHTML = iconHtml;
+  else btn.innerHTML = iconHtml;
   paint();
   btn.addEventListener("click", () => {
     Sfx.setOn(!Sfx.on);
@@ -3728,6 +3870,8 @@ const allegroBtn = document.getElementById("allegro-btn");
 const newchatBtn = document.getElementById("newchat-btn");
 const settingsBtn = document.getElementById("settings-btn");
 const bgBtn = document.getElementById("bg-btn");
+const menuBtn = document.getElementById("menu-btn");
+const headerMenu = document.getElementById("header-menu");
 const fileInput = document.getElementById("file-input");
 const usageChip = document.getElementById("usage-chip");
 const statusRow = document.createElement("div");
@@ -3772,6 +3916,19 @@ function withToken(url) {
     encodeURIComponent(AUTH_TOKEN)
   );
 }
+
+const MOBILE_INPUT_QUERY = window.matchMedia("(max-width: 640px)");
+const MOBILE_INPUT_PLACEHOLDER = "Message Syna...";
+const DESKTOP_INPUT_PLACEHOLDER = "Message Syna... (/help to view commands)";
+
+function updateInputPlaceholder() {
+  input.placeholder = MOBILE_INPUT_QUERY.matches
+    ? MOBILE_INPUT_PLACEHOLDER
+    : DESKTOP_INPUT_PLACEHOLDER;
+}
+
+updateInputPlaceholder();
+MOBILE_INPUT_QUERY.addEventListener("change", updateInputPlaceholder);
 
 function authHeaders(extra) {
   return AUTH_TOKEN
@@ -3830,6 +3987,7 @@ const GLYPH = (name, cls) =>
   "</span>";
 
 const ICONS = {
+  menu: GLYPH("menu"),
   settings: GLYPH("tune"),
   close: GLYPH("close"),
   reset: GLYPH("restart_alt"),
@@ -7157,17 +7315,52 @@ async function openSettingsModal() {
   });
 }
 
+function setActionIcon(button, iconHtml) {
+  if (!button) return;
+  const target = button.querySelector(".action-icon");
+  if (target) target.innerHTML = iconHtml;
+  else button.innerHTML = iconHtml;
+}
+
+function setMenuOpen(open) {
+  if (!menuBtn || !headerMenu) return;
+  headerMenu.classList.toggle("open", open);
+  menuBtn.setAttribute("aria-expanded", String(open));
+  menuBtn.setAttribute("aria-label", open ? "Close menu" : "Open menu");
+  menuBtn.innerHTML = open ? ICONS.close : ICONS.menu;
+}
+
 attachBtn.innerHTML = ICONS.clip;
-newchatBtn.innerHTML = ICONS.newchat;
+setActionIcon(newchatBtn, ICONS.newchat);
 if (APP_VERSION)
   document.getElementById("brand-version").textContent = "v" + APP_VERSION;
 if (settingsBtn) {
-  settingsBtn.innerHTML = ICONS.settings;
+  setActionIcon(settingsBtn, ICONS.settings);
   settingsBtn.addEventListener("click", openSettingsModal);
 }
 if (bgBtn) {
-  bgBtn.innerHTML = ICONS.work;
+  setActionIcon(bgBtn, ICONS.work);
   bgBtn.addEventListener("click", openBackgroundListModal);
+}
+if (menuBtn && headerMenu) {
+  menuBtn.innerHTML = ICONS.menu;
+  menuBtn.addEventListener("click", (event) => {
+    event.stopPropagation();
+    setMenuOpen(!headerMenu.classList.contains("open"));
+  });
+  headerMenu.addEventListener("click", (event) => {
+    if (event.target.closest("button")) setMenuOpen(false);
+  });
+  document.addEventListener("click", (event) => {
+    if (!headerMenu.classList.contains("open")) return;
+    if (headerMenu.contains(event.target) || menuBtn.contains(event.target)) {
+      return;
+    }
+    setMenuOpen(false);
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") setMenuOpen(false);
+  });
 }
 startBgListPolling();
 setSendState();
@@ -8002,7 +8195,10 @@ const Voice = (() => {
   }
 
   micBtn.innerHTML = ICONS.mic + ICONS.micOff;
-  voiceBtn.innerHTML = ICONS.speakerOn + ICONS.speakerOff;
+  const voiceIcon = ICONS.speakerOn + ICONS.speakerOff;
+  const voiceIconTarget = voiceBtn.querySelector(".action-icon");
+  if (voiceIconTarget) voiceIconTarget.innerHTML = voiceIcon;
+  else voiceBtn.innerHTML = voiceIcon;
   paint();
 
   voiceBtn.addEventListener("click", () => {

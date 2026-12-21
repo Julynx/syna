@@ -267,6 +267,12 @@
   }
 }
 
+@media (max-width: 640px) {
+  .bubble.model {
+    padding-top: 42px;
+  }
+}
+
 /* The rewind button rides on user bubbles: same hover treatment as the
    model bubbles' copy buttons, tuned to the accent surface it sits on. */
 .copy-btn[hidden] {
