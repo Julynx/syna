@@ -98,6 +98,7 @@ from .permissions import (
 from .pod_init import shared_copy_notice
 from .pod_io import pod_copy_from
 from .protocol.channel import harness_notice, unwrap_channel, wrap_channel
+from .remote_access import load_remote_access
 from .runtime import (
     configure_runtime,
     is_unleashed,
@@ -175,6 +176,13 @@ def _ui_html(name: str) -> str:
 
 config = load_config()
 logger = get_logger()
+REMOTE_ACCESS = load_remote_access(get_env())
+if REMOTE_ACCESS is not None:
+    logger.info(
+        "Remote access enabled for %s (owner %s).",
+        REMOTE_ACCESS.origin,
+        REMOTE_ACCESS.owner,
+    )
 speech_settings = speech.load_speech_settings()
 
 _sessions: dict[str, "SessionRecord"] = {}
@@ -1545,6 +1553,8 @@ def _server_port() -> int:
 TRUSTED_ORIGINS = [
     f"http://{host}:{_server_port()}" for host in ("127.0.0.1", "localhost", "[::1]")
 ]
+if REMOTE_ACCESS is not None:
+    TRUSTED_ORIGINS.append(REMOTE_ACCESS.origin)
 
 app.add_middleware(
     CORSMiddleware,
@@ -1594,11 +1604,28 @@ def _host_header_allowed(host_header: str) -> bool:
     """Whether a request's Host header names this server's own address.
 
     A DNS-rebound page's requests carry the attacker's domain as Host,
-    so anything but the configured loopback binding is refused.
+    so anything but the configured loopback binding or the configured
+    remote origin is refused.
     """
-    if not host_header or not _loopback_binding():
-        return bool(host_header)
+    if not host_header:
+        return False
+    if REMOTE_ACCESS is not None and REMOTE_ACCESS.is_remote_host(host_header):
+        return True
+    if not _loopback_binding():
+        return True
     return bool(HOST_HEADER_PATTERN.match(host_header.lower()))
+
+
+def _remote_owner_allowed(host_header: str, login_header: str) -> bool:
+    """Whether a request to the remote origin carries the allowed identity.
+
+    Tailscale Serve injects Tailscale-User-Login after stripping any
+    client-supplied value. Requests to the loopback address stay local
+    and do not need the header.
+    """
+    if REMOTE_ACCESS is None or not REMOTE_ACCESS.is_remote_host(host_header):
+        return True
+    return REMOTE_ACCESS.is_owner(login_header)
 
 
 def _is_local_origin(origin: str) -> bool:
@@ -1607,10 +1634,14 @@ def _is_local_origin(origin: str) -> bool:
     Pinned to the configured port, unlike the old any-loopback-port
     regex: another local port hosts some other application, whose pages
     must not read the token-embedding HTML shell or reach the WebSocket.
+    The optional Tailscale Serve origin is pinned to its exact hostname.
     """
     if not origin:
         return True
-    return origin.lower() in TRUSTED_ORIGINS
+    normalized = origin.lower()
+    if normalized in TRUSTED_ORIGINS:
+        return True
+    return REMOTE_ACCESS is not None and normalized == REMOTE_ACCESS.origin
 
 
 @app.middleware("http")
@@ -1618,15 +1649,25 @@ async def enforce_local_origin(request: Request, call_next):
     """Reject requests that did not come from the trusted local UI.
 
     With a token in force: the Host header must name the server's own
-    loopback address, and /api and /setup endpoints must present the
-    token (header or query: query because <img> and download links
-    cannot set headers). Static assets, the HTML shell, and the setup
-    wizard page stay open so the page can bootstrap and learn the token.
+    loopback address or configured Tailscale Serve origin, and /api and
+    /setup endpoints must present the token (header or query: query
+    because <img> and download links cannot set headers). A request to
+    the remote origin must also present the owner's Tailscale identity
+    header. Static assets, the HTML shell, and the setup wizard page stay
+    open so the page can bootstrap and learn the token.
     """
     if AUTH_TOKEN:
-        if not _host_header_allowed(request.headers.get("host", "")):
+        host_header = request.headers.get("host", "")
+        if not _host_header_allowed(host_header):
             return JSONResponse(
                 status_code=403, content={"detail": "Untrusted Host header."}
+            )
+        if not _remote_owner_allowed(
+            host_header, request.headers.get("tailscale-user-login", "")
+        ):
+            return JSONResponse(
+                status_code=403,
+                content={"detail": "Tailscale identity is not allowed."},
             )
         needs_token = request.url.path.startswith("/api/") or (
             request.url.path.startswith("/setup/") and len(request.url.path) > 7
@@ -2849,6 +2890,12 @@ async def websocket_endpoint(websocket: WebSocket, client_id: str):
         if origin and not _is_local_origin(origin):
             await websocket.close(code=1008)
             return
+        if not _remote_owner_allowed(
+            websocket.headers.get("host", ""),
+            websocket.headers.get("tailscale-user-login", ""),
+        ):
+            await websocket.close(code=1008)
+            return
         if websocket.query_params.get(AUTH_QUERY, "") != AUTH_TOKEN:
             await websocket.close(code=1008)
             return
@@ -3115,6 +3162,18 @@ def main():
     AUTH_TOKEN = secrets.token_urlsafe(32)
     port = _server_port()
     host = str(config.get("server_host", "127.0.0.1"))
+    if REMOTE_ACCESS is not None and not _loopback_binding():
+        raise RuntimeError(
+            "Tailscale remote access requires server_host to be a loopback"
+            " address such as 127.0.0.1."
+        )
+    if REMOTE_ACCESS is not None and arguments.unleashed:
+        warning = (
+            "Remote access is enabled while --unleashed is active. Remote"
+            " clients get direct access to the host."
+        )
+        logger.warning(warning)
+        print(f"WARNING: {warning}")
     url = f"http://127.0.0.1:{port}/"
 
     if setup.setup_incomplete():

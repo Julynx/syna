@@ -78,6 +78,14 @@
 
 ---
 
+### Using Syna from your phone
+
+Reach the web UI privately from your phone anywhere with Tailscale Serve. See
+[Remote access from your phone](remote-phone-access.md) for the security model
+and one-time setup.
+
+---
+
 ### Using Syna (CLI)
 
 1. Before you start, run the following command:
