@@ -99,11 +99,12 @@ my private network** (`scripts/serve-syna.ps1`). The launcher:
 - re-arms Tailscale Serve on port 443 for `127.0.0.1:8443`;
 - starts Syna in the foreground and prints the local and phone URLs.
 
-On this laptop the Windows power plan is set to do nothing when the lid closes,
-sleep and hibernate timeouts are disabled, and Wi-Fi is set to maximum
-performance. After restarting, double-click the shortcut, confirm the URLs are
-printed, then close the lid. Keep the laptop plugged in when walking away,
-since the battery will still drain while the lid is closed.
+On this laptop the Windows power plan is set to do nothing when the lid closes
+while plugged in, sleep and hibernate timeouts are disabled on AC, and Wi-Fi
+stays at maximum performance on AC. Battery settings still sleep normally.
+After restarting, double-click the shortcut, confirm the URLs are printed,
+then close the lid. Keep the laptop plugged in when walking away, since the
+battery will still drain while the lid is closed.
 
 ## Operating notes
 
