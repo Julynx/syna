@@ -282,10 +282,7 @@ body.dragging #drop-overlay {
     padding: 10px;
     border: 1px solid var(--glass-line);
     border-radius: 16px;
-    background-color: var(--surface-strong);
-    background-image: var(--frost);
-    backdrop-filter: blur(var(--blur)) saturate(var(--saturate));
-    -webkit-backdrop-filter: blur(var(--blur)) saturate(var(--saturate));
+    background-color: #0d1015;
     box-shadow: var(--glass-shadow);
     max-height: calc(100dvh - 82px);
     overflow-y: auto;
