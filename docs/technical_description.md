@@ -2376,14 +2376,11 @@ wrapped in a `<style>`/`<script>` tag. Two cascade/scoping gotchas:
 
 - Rendering cost stays flat as conversations grow: chat children carry
   `content-visibility: auto` (offscreen messages skip layout, paint, and
-  backdrop-filter), tool-call rows more than 600px outside the viewport are
-  swapped for same-height placeholders by an IntersectionObserver and
-  rehydrated near the viewport (including rows inside expanded overflow
-  groups), WebSocket history replay is batched into 8ms animation-frame
-  slices with entrance animations suppressed until `history_done`, and
-  per-event work is O(1) via tracked references (`runningToolRow`,
-  `openFileGroup`, `thinkingRow`) instead of whole-chat DOM scans. The
-  ambient canvas animation pauses on `visibilitychange`.
+  backdrop-filter), WebSocket history replay is batched into 8ms
+  animation-frame slices with entrance animations suppressed until
+  `history_done`, and per-event work is O(1) via tracked references
+  (`runningToolRow`, `openFileGroup`, `thinkingRow`) instead of whole-chat
+  DOM scans. The ambient canvas animation pauses on `visibilitychange`.
   Profiled before/after on a 120-turn synthetic history (Chromium trace):
   replay wall time 11.0s → 6.4s, JS time −73%, style recalc −81%, zero
   long tasks after the fix. Because a freshly inserted child measures at

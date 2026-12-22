@@ -97,9 +97,6 @@ let replayClassFrame = 0;
 let skipReplayOnOpen = false;
 let skipReplayEvents = false;
 let snapshotEventSeq = 0;
-const TOOL_CULL_MARGIN_PX = 600;
-const cullObserved = new Set();
-let toolCullObserver = null;
 /* Keep the CSS replay suppression class until the browser has painted the
    replayed rows, so @starting-style cannot launch their entrance transitions. */
 function setReplaying(value) {
@@ -342,138 +339,6 @@ function scrollToBottom() {
   chat.scrollTop = chat.scrollHeight;
 }
 
-function getToolCullObserver() {
-  if (!toolCullObserver) {
-    const margin = TOOL_CULL_MARGIN_PX + "px 0px";
-    toolCullObserver = new IntersectionObserver(onToolCullEntries, {
-      root: chat,
-      rootMargin: margin,
-      threshold: 0,
-    });
-  }
-  return toolCullObserver;
-}
-
-function observeForCull(element) {
-  if (!element.isConnected || cullObserved.has(element)) return;
-  getToolCullObserver().observe(element);
-  cullObserved.add(element);
-}
-
-function unobserveForCull(element) {
-  if (!cullObserved.has(element)) return;
-  if (toolCullObserver) toolCullObserver.unobserve(element);
-  cullObserved.delete(element);
-}
-
-function onToolCullEntries(entries) {
-  const toCull = [];
-  for (const entry of entries) {
-    const element = entry.target;
-    if (element.classList.contains("tool-row-placeholder")) {
-      if (entry.isIntersecting) hydrateToolRow(element);
-    } else if (!entry.isIntersecting && element.isConnected) {
-      toCull.push(element);
-    }
-  }
-  cullToolRows(toCull);
-}
-
-function cullToolRows(rows) {
-  const cullable = [];
-  for (const row of rows) {
-    if (
-      !row.isConnected ||
-      row._placeholder ||
-      row.classList.contains("running") ||
-      row.classList.contains("entering") ||
-      row._detailOpen ||
-      row._closingDetail ||
-      row._anim
-    ) {
-      continue;
-    }
-    cullable.push(row);
-  }
-  if (!cullable.length) return;
-  for (const row of cullable) row.style.contentVisibility = "visible";
-  const heights = cullable.map((row) => row.getBoundingClientRect().height);
-  for (let index = 0; index < cullable.length; index++) {
-    const row = cullable[index];
-    row.style.contentVisibility = "";
-    const height = heights[index];
-    if (!height || !row.isConnected || row._placeholder) continue;
-    const placeholder = document.createElement("div");
-    placeholder.className = "tool-row-placeholder";
-    placeholder.style.height = height + "px";
-    placeholder.setAttribute("aria-hidden", "true");
-    placeholder._toolRow = row;
-    row._placeholder = placeholder;
-    unobserveForCull(row);
-    row.parentNode.replaceChild(placeholder, row);
-    observeForCull(placeholder);
-  }
-}
-
-function hydrateToolRow(placeholder) {
-  const row = placeholder._toolRow;
-  const parent = placeholder.parentNode;
-  if (!row || !parent) {
-    unobserveForCull(placeholder);
-    placeholder._toolRow = null;
-    return;
-  }
-  unobserveForCull(placeholder);
-  placeholder._toolRow = null;
-  row._placeholder = null;
-  row.style.contentVisibility = "visible";
-  parent.replaceChild(row, placeholder);
-  observeForCull(row);
-}
-
-function recheckToolRowCulling(row) {
-  if (!row.isConnected || !cullObserved.has(row)) return;
-  const observer = getToolCullObserver();
-  observer.unobserve(row);
-  observer.observe(row);
-}
-
-function forgetToolElement(element) {
-  unobserveForCull(element);
-  if (element.classList.contains("tool-row-placeholder")) {
-    if (element._toolRow) element._toolRow._placeholder = null;
-    element._toolRow = null;
-  } else if (element._placeholder) {
-    element._placeholder._toolRow = null;
-    element._placeholder = null;
-  }
-}
-
-function forgetToolSubtree(root) {
-  forgetToolElement(root);
-  root
-    .querySelectorAll(".tool-row, .tool-row-placeholder")
-    .forEach(forgetToolElement);
-}
-
-function resetToolCuller() {
-  if (toolCullObserver) toolCullObserver.disconnect();
-  for (const element of cullObserved) {
-    if (element._toolRow) {
-      if (element._toolRow._placeholder === element) {
-        element._toolRow._placeholder = null;
-      }
-      element._toolRow = null;
-    } else if (element._placeholder) {
-      if (element._placeholder._toolRow === element) {
-        element._placeholder._toolRow = null;
-      }
-      element._placeholder = null;
-    }
-  }
-  cullObserved.clear();
-}
-
 function append(element) {
   const stick = replaying ? false : isAtBottom();
   if (statusRow.parentNode === chat) chat.insertBefore(element, statusRow);
@@ -608,7 +473,6 @@ function rewindTranscript(id, content) {
     let node = bubble;
     while (node) {
       const next = node.nextSibling;
-      forgetToolSubtree(node);
       node.remove();
       node = next;
     }
@@ -929,11 +793,7 @@ function expandToolRun(run) {
   run.moreRow.classList.add("expanded");
   const stick = isAtBottom();
   const wrap = run.wrap;
-  const rows = wrap
-    ? Array.from(wrap.children).filter((child) =>
-        child.classList.contains("tool-row"),
-      )
-    : [];
+  const rows = wrap ? Array.from(wrap.children) : [];
   if (wrap && !REDUCE) {
     cancelAnim(wrap);
     wrap.style.overflow = "hidden";
@@ -981,11 +841,7 @@ function collapseToolRun(run) {
   run.moreRow.classList.remove("expanded");
   const stick = isAtBottom();
   const wrap = run.wrap;
-  const rows = wrap
-    ? Array.from(wrap.children).filter((child) =>
-        child.classList.contains("tool-row"),
-      )
-    : [];
+  const rows = wrap ? Array.from(wrap.children) : [];
   if (wrap && !REDUCE) {
     rows.forEach((row) => {
       if (row._detailOpen) destroyDetail(row);
@@ -1056,7 +912,6 @@ function placeToolRow(row) {
   } else {
     append(row);
   }
-  observeForCull(row);
   if (stick) scrollToBottom();
   if (!replaying) updateAmbient();
 }
@@ -1776,7 +1631,6 @@ function finishToolRow(event) {
       row.addEventListener("click", () => toggleDetail(row));
     }
   }
-  recheckToolRowCulling(row);
   if (!replaying) updateAmbient();
 }
 
@@ -1792,7 +1646,6 @@ function finishStaleToolRows() {
       runningToolRow = null;
       if (!replaying) Sfx.endToolWait();
     }
-    recheckToolRowCulling(row);
   });
   if (stale.length && !replaying) updateAmbient();
 }
@@ -2206,7 +2059,6 @@ function render(event) {
 }
 
 function resetChatDom() {
-  resetToolCuller();
   chat.innerHTML = "";
   if (statusRow.parentNode) statusRow.remove();
   toolRun = null;
@@ -2483,7 +2335,6 @@ function restoreSessionSnapshot(snapshot) {
   }
   render({ type: "history_done" });
   setStatus("working", "Preparing execution environment, please wait...");
-  scrollToBottom();
   setSendState();
 }
 

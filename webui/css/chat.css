@@ -46,8 +46,7 @@
 }
 
 @media (min-width: 1024px) {
-  #chat > *,
-  .tool-row-placeholder {
+  #chat > * {
     max-width: 1060px;
   }
 }
@@ -412,15 +411,6 @@
     opacity: 1;
     pointer-events: auto;
   }
-}
-
-.tool-row-placeholder {
-  flex: none;
-  width: 100%;
-  max-width: 880px;
-  margin: 0 auto;
-  visibility: hidden;
-  pointer-events: none;
 }
 
 .tool-row {
