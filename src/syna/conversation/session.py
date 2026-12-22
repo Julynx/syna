@@ -328,9 +328,8 @@ def build_prompt(allegro: bool = False):
             '<result status="ok" saved_to="<tool outputs path>">',
         )
         prompt = prompt.replace(
-            "create `/workspace/notes/progress.md` and use it to keep track of",
-            "create a notes file under `.syna/` in the launch directory"
-            " (for example `notes/progress.md`) and use it to keep track of",
+            "create a file at `/workspace/notes/progress.md`",
+            "create a file at `.syna/notes/progress.md` in the launch directory",
         )
         prompt = prompt.replace(
             "You can embed images in your responses using Markdown syntax"
