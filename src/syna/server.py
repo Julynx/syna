@@ -18,6 +18,7 @@ import sys
 import tempfile
 import threading
 import time
+import tomllib
 import uuid
 from collections import deque
 from contextlib import asynccontextmanager, suppress
@@ -84,6 +85,7 @@ from .conversation.session import (
     resolve_context_budget,
     shared_file_metadata,
 )
+from .paths import get_project_root
 from .permissions import (
     ACTION_TOOL_DESCRIPTIONS,
     ACTION_TOOL_LABELS,
@@ -1370,7 +1372,22 @@ class SessionRecord:
 
 
 def _app_version() -> str:
-    """The running syna-agent version for the UI's logo tag."""
+    """The running syna-agent version for the UI's logo tag.
+
+    A source checkout uses the checked-out ``pyproject.toml`` so rebasing a
+    branch without reinstalling the editable package still shows the
+    branch's version. Installed packages use their distribution metadata.
+    """
+    try:
+        project_root = get_project_root()
+        pyproject = project_root / "pyproject.toml"
+        if pyproject.is_file() and (project_root / "src" / "syna").is_dir():
+            document = tomllib.loads(pyproject.read_text(encoding="utf-8"))
+            version = document.get("project", {}).get("version")
+            if isinstance(version, str) and version:
+                return version
+    except Exception:
+        logger.debug("Could not read source version", exc_info=True)
     try:
         return importlib.metadata.version("syna-agent")
     except importlib.metadata.PackageNotFoundError:

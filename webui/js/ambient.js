@@ -69,8 +69,12 @@ function updateAmbient() {
     pulse = 0;
 
   function resize() {
-    cv.width = Math.max(200, Math.round(innerWidth * 0.26));
-    cv.height = Math.max(200, Math.round(innerHeight * 0.26));
+    const scale = Math.max(
+      0.26,
+      200 / Math.max(1, Math.min(innerWidth, innerHeight)),
+    );
+    cv.width = Math.max(200, Math.round(innerWidth * scale));
+    cv.height = Math.max(200, Math.round(innerHeight * scale));
     if (reduce) draw(0.016);
   }
   addEventListener("resize", resize);

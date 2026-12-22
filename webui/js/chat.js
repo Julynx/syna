@@ -2188,13 +2188,7 @@ function makeSessionRow(session) {
   title.className = "session-row-title";
   title.textContent = session.title;
   main.appendChild(title);
-  if (session.active) {
-    const check = document.createElement("span");
-    check.className = "session-row-check";
-    check.setAttribute("aria-label", "Current session");
-    check.textContent = "✓";
-    main.appendChild(check);
-  }
+  if (session.active) main.setAttribute("aria-current", "true");
   main.addEventListener("click", () => {
     if (session.active) {
       setSessionsModalOpen(false);
