@@ -62,7 +62,7 @@
    > - Windows: `powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"`
    > - Linux: `curl -LsSf https://astral.sh/uv/install.sh | sh`
 
-2. Syna is now installed. Enter the following command into your `Terminal` to run it:
+2. Syna is now installed. Enter the following command into your `Terminal` to run her:
 
    ```bash
    syna
@@ -177,7 +177,7 @@ Each conversation is independent, for accuracy and safety. To carry information 
 <details>
 <summary><b>Is my data private?</b></summary>
 
-Syna only shares your messages with the provider you choose. Her container and the entire chat are deleted from your device whenever you exit the app or start a new chat.
+Syna only shares your messages with the provider you choose. Choose a provider whose privacy and retention practices match your security model, or run her locally through Ollama.
 
 </details>
 

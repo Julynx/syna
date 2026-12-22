@@ -225,7 +225,7 @@ const STEPS = [
     render() {
       bodyEl.appendChild(
         para(
-          "Syna is an AI agent with a sandboxed pod: it researches, codes," +
+          "Syna is an AI agent with a sandboxed pod: she researches, codes," +
             " browses the web, edits files, and builds documents for you" +
             " \u2014 then reports back honestly.",
         ),

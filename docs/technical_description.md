@@ -143,7 +143,7 @@ handles the PyPI check (4 s timeout, fail-open), checkout and ephemeral
 `uvx`/`pipx run` detection, the installer-native upgrade command (uv
 tool / pipx / pip), the detached updater process that waits for the
 parent, upgrades, verifies the version advanced, and relaunches. Syna
-adds only its own gates: the `auto_update` config key and
+adds only her own gates: the `auto_update` config key and
 `SYNA_NO_AUTO_UPDATE` (`config.AUTO_UPDATE_ENV`), both read by
 `config.load_auto_update_enabled()`, which fails closed on an unreadable
 config. The settings-save restart sets `SYNA_NO_AUTO_UPDATE` before
