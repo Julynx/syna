@@ -7,6 +7,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
+from syna import runtime as runtime_module
 from syna.capabilities.tools import TOOL_REGISTRY
 from syna.conversation import session as session_module
 from syna.conversation.session import AgentSession
@@ -879,6 +880,74 @@ def test_session_repeated_identical_calls_get_nudge():
     print("PASS repeated identical calls trigger a nudge notice")
 
 
+def test_session_repeated_unchanged_file_calls_get_nudge():
+    root = Path(tempfile.mkdtemp(prefix="syna-repeat-"))
+    path = root / "notes.txt"
+    path.write_text("same\n", encoding="utf-8")
+    replies = [
+        _make_tool_call("read_file", {"file_path": str(path)}, f"r{index}")
+        for index in range(1, 4)
+    ] + [REPLY_FINAL]
+    original = runtime_module.runtime_mode()
+    runtime_module.configure_runtime(True, root)
+    try:
+        session = _make_session()
+        session.client = FakeChat(replies)
+        session.run_turn("probe")
+    finally:
+        runtime_module.configure_runtime(original.unleashed, original.workspace)
+    nudges = [
+        m["content"]
+        for m in session.messages
+        if is_channel_message(m.get("content") or "", "HARNESS_NOTICE")
+        and "identical call" in m["content"]
+    ]
+    assert len(nudges) == 1
+    print("PASS repeated unchanged file reads trigger a nudge notice")
+
+
+def test_session_repeated_changed_file_calls_skip_nudge():
+    root = Path(tempfile.mkdtemp(prefix="syna-repeat-"))
+    path = root / "render.png"
+    path.write_text("version 0\n", encoding="utf-8")
+
+    class MutatingFileChat(FakeChat):
+        def __init__(self, replies):
+            super().__init__(replies)
+            self.sent = 0
+
+        def send(self, **request):
+            if self.sent:
+                path.write_text(f"version {self.sent}\n", encoding="utf-8")
+            self.sent += 1
+            return super().send(**request)
+
+    replies = [
+        _make_tool_call("read_file", {"file_path": str(path)}, f"r{index}")
+        for index in range(1, 4)
+    ] + [REPLY_FINAL]
+    original = runtime_module.runtime_mode()
+    runtime_module.configure_runtime(True, root)
+    try:
+        session = _make_session()
+        session.client = MutatingFileChat(replies)
+        session.run_turn("probe")
+    finally:
+        runtime_module.configure_runtime(original.unleashed, original.workspace)
+    nudges = [
+        m["content"]
+        for m in session.messages
+        if is_channel_message(m.get("content") or "", "HARNESS_NOTICE")
+        and "identical call" in m["content"]
+    ]
+    assert len(nudges) == 0
+    tool_results = [m["content"] for m in session.messages if m["role"] == "tool"]
+    assert any("version 0" in result for result in tool_results)
+    assert any("version 1" in result for result in tool_results)
+    assert any("version 2" in result for result in tool_results)
+    print("PASS repeated changed-file reads do not trigger a nudge notice")
+
+
 def test_session_cancel_mid_batch_closes_tool_group():
     session = _make_session()
     events = []
@@ -1032,6 +1101,8 @@ def main():
         test_session_step_budget_empty_report_reports_error()
         test_session_step_budget_mixed_reply_closes_tool_group()
         test_session_repeated_identical_calls_get_nudge()
+        test_session_repeated_unchanged_file_calls_get_nudge()
+        test_session_repeated_changed_file_calls_skip_nudge()
         test_session_lone_think_is_accepted_and_persists()
         test_session_cancel_mid_batch_closes_tool_group()
         test_session_listener_bug_does_not_kill_the_turn()

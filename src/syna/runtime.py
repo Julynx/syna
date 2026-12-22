@@ -67,6 +67,18 @@ def session_storage_path(runtime_key: object | None, *parts: str) -> Path:
     return runtime_storage_path("sessions", session_id, *parts)
 
 
+def file_repeat_fingerprint(path: Path) -> str | None:
+    """Return a content digest for distinguishing repeated file reads."""
+    digest = sha256()
+    try:
+        with path.open("rb") as handle:
+            for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+                digest.update(chunk)
+    except OSError:
+        return None
+    return digest.hexdigest()
+
+
 def host_shell() -> str | None:
     """Resolve the host shell executable, pwsh preferred on Windows."""
     if os.name == "nt":

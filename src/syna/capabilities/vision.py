@@ -30,8 +30,12 @@ from ..config import (
 )
 from ..pod_io import pod_copy_from
 from ..protocol.images import image_token_cost
-from ..runtime import is_unleashed, resolve_workspace_path
-from ..state import get_container
+from ..runtime import (
+    file_repeat_fingerprint,
+    is_unleashed,
+    resolve_workspace_path,
+)
+from ..state import get_container, set_file_fingerprint
 from .imaging import fit_image_to_box
 
 
@@ -117,6 +121,7 @@ def inspect_image(file_path: str):
             except Exception as exc:
                 return {"error": f"Could not read '{file_path}' as an image: {exc}"}
             encoded = base64.b64encode(png_path.read_bytes()).decode("ascii")
+        set_file_fingerprint(file_repeat_fingerprint(source_path))
         return _image_result(str(source_path), width, height, encoded)
 
     with tempfile.TemporaryDirectory(prefix="syna-vision-") as temp_dir:
@@ -137,6 +142,7 @@ def inspect_image(file_path: str):
             return {"error": f"Could not read '{file_path}' as an image: {exc}"}
 
         encoded = base64.b64encode(png_path.read_bytes()).decode("ascii")
+        set_file_fingerprint(file_repeat_fingerprint(source_path))
 
     return _image_result(file_path, width, height, encoded)
 

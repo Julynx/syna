@@ -79,6 +79,7 @@ from ..state import (
     get_registered_container,
     get_runtime_key,
     next_call_index,
+    pop_file_fingerprint,
     pop_last_exit_code,
     register_container,
     set_background_allegro,
@@ -87,6 +88,7 @@ from ..state import (
     set_call_output_path,
     set_cancel_event,
     set_cost_sink,
+    set_file_fingerprint,
     set_last_exit_code,
     set_runtime_key,
     unregister_container,
@@ -417,8 +419,12 @@ def execute_tool_with_timeout(
     tool_arguments: dict,
     timeout_s: float | None,
     output_path: str | None = None,
-) -> tuple[object, bool, int | None]:
-    """Run a tool in a worker thread and return (output, timed_out, exit_code).
+) -> tuple[object, bool, int | None, str | None]:
+    """Run a tool in a worker thread for one call.
+
+    Returns (output, timed_out, exit_code, file_fingerprint), where the
+    fingerprint identifies a viewed file version for repeated-call
+    detection, or None when the tool does not read a tracked file.
 
     The worker thread exists to enforce the call's deadline, not to let
     the conversation move on while work continues: the model never sees
@@ -473,12 +479,14 @@ def execute_tool_with_timeout(
         set_context_window_tokens(context_window_tokens)
         set_call_output_path(output_path)
         set_cancel_event(cancel_event)
+        set_file_fingerprint(None)
         try:
             outcome["output"] = tool_fn(**tool_arguments)
         except BaseException as exc:
             outcome["error"] = exc
         finally:
             outcome["exit_code"] = pop_last_exit_code()
+            outcome["file_fingerprint"] = pop_file_fingerprint()
             set_call_output_path(None)
             set_runtime_key(None)
             set_cancel_event(None)
@@ -502,7 +510,7 @@ def execute_tool_with_timeout(
     wait_result = _wait_for_tool_finish(finished, timeout_s, turn_cancel_event)
     if wait_result == "finished":
         output, exit_code = _collect_outcome(outcome)
-        return output, False, exit_code
+        return output, False, exit_code, outcome.get("file_fingerprint")
     if wait_result == "cancelled":
         _stop_for_turn_cancel(tool_name, cancel_event, finished)
         raise ToolCancelled()
@@ -523,6 +531,7 @@ def execute_tool_with_timeout(
                     build_stopped_call_notice(tool_name, tool_arguments, timeout_s),
                     True,
                     None,
+                    None,
                 )
             set_last_exit_code(outcome.get("exit_code"))
             raise error
@@ -531,7 +540,12 @@ def execute_tool_with_timeout(
             " grace; delivering its result.",
             tool_name,
         )
-        return outcome["output"], False, outcome.get("exit_code")
+        return (
+            outcome["output"],
+            False,
+            outcome.get("exit_code"),
+            outcome.get("file_fingerprint"),
+        )
 
     get_logger().warning(
         "Tool call %s ignored its stop request for %.0fs; detaching from"
@@ -542,6 +556,7 @@ def execute_tool_with_timeout(
     return (
         build_hung_call_notice(tool_name, tool_arguments, timeout_s, grace_s),
         True,
+        None,
         None,
     )
 
@@ -1036,8 +1051,9 @@ def parse_and_execute_tools(
             failure_occurred = True
             continue
 
+        file_fingerprint = None
         try:
-            output, timed_out, exit_code = execute_tool_with_timeout(
+            output, timed_out, exit_code, file_fingerprint = execute_tool_with_timeout(
                 tool_name, tool_arguments, call_deadline, call_output_path
             )
         except ToolCancelled:
@@ -1151,6 +1167,9 @@ def parse_and_execute_tools(
                 **({"exit_code": exit_code} if exit_code is not None else {}),
                 **({"saved_to": saved_to} if saved_to else {}),
                 **({"image": image_payload} if image_payload else {}),
+                **(
+                    {"repeat_fingerprint": file_fingerprint} if file_fingerprint else {}
+                ),
             }
         )
 

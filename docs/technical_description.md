@@ -516,7 +516,9 @@ Global Docker client plus per-thread container registry and per-call context.
   `get_call_output_path` carry the `/tool_outputs/` path where the current
   call's full output belongs, `set_last_exit_code` / `pop_last_exit_code`
   carry the exit code `execute_command` reports back to the result protocol,
-  and `set_cancel_event` / `get_cancel_event` carry the event the harness
+  `set_file_fingerprint` / `pop_file_fingerprint` carry the content digest
+  of a viewed file version for repeated-call detection, and
+  `set_cancel_event` / `get_cancel_event` carry the event the harness
   sets when the call passes its deadline (a tool that honors it stops
   promptly and raises `ToolCancelled`).
 - `next_call_index()`: monotonically increasing counter used for the
@@ -823,8 +825,9 @@ output_path)`: runs the tool in a daemon worker thread, propagating the
   provider (`review_work`'s reviewer snapshot), subagent nesting level,
   the call's output path, and
   the call's cancel event into the worker (all thread-locals), and reports
-  back the tool-recorded exit code. The worker thread exists to enforce the
-  call's deadline, not to let the conversation move on while work continues:
+  back the tool-recorded exit code and file fingerprint. The worker
+  thread exists to enforce the call's deadline, not to let the conversation
+  move on while work continues:
   the model never sees a result while the call is still running. The wait
   watches the tool's completion, its deadline, and the session's turn cancel
   event together; a turn cancellation (Ctrl+C, the web Stop button, teardown)
@@ -1069,7 +1072,9 @@ the loop, `ask_utils.py` sends the model requests, and
 - **Loop detection**: identical non-`think` calls repeated
   `REPEATED_CALL_LIMIT` (3) times within one turn trigger a one-time
   "change approach" harness notice; the same guard covers identical think
-  notes (lone or batched).
+  notes (lone or batched). File-viewing tools (`read_file`,
+  `inspect_image`) add the viewed file's content digest to the repeat key,
+  so inspecting a regenerated file is not treated as a repeated call.
 - **Session cache accounting**: every response's (prompt, cached, cost)
   triple accumulates through `ask_question`'s `usage_callback` (cost is
   `None` when the endpoint does not report one — OpenRouter reports
@@ -2729,7 +2734,8 @@ All suites are plain scripts runnable with the project venv
   step-budget warning (with the shared-files ledger, populated and empty),
   final status report delivered at exhaustion (and the
   error path when the final reply holds no valid `respond`), repeated-call
-  nudges (warn at the third identical call, re-warn every tenth), compaction
+  nudges (warn at the third identical call, re-warn every tenth, and ignore
+  repeated file reads when the file content changed), compaction
   channel detection, and web event details.
 - `tests/test_output_and_persistence.py`: `output.py` cleaning and
   head-and-tail rendering, plus `/tool_outputs/` persistence using a fake

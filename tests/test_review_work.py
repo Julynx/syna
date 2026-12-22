@@ -454,7 +454,7 @@ def test_parse_gives_review_work_no_timeout(monkeypatch):
 
     def fake_execute(tool_name, tool_arguments, timeout_s, output_path=None):
         captured["timeout_s"] = timeout_s
-        return "ok", False, 0
+        return "ok", False, 0, None
 
     from syna.protocol import parse as parse_module
 

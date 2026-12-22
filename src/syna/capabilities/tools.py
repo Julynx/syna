@@ -72,6 +72,7 @@ from ..interaction import InteractionCancelled, InteractionError
 from ..interaction import ask as ask_interactive
 from ..pod_io import pod_copy_from, pod_copy_to, pod_exec
 from ..runtime import (
+    file_repeat_fingerprint,
     host_output_text,
     is_unleashed,
     resolve_workspace_path,
@@ -84,6 +85,7 @@ from ..state import (
     get_cancel_event,
     get_container,
     get_runtime_key,
+    set_file_fingerprint,
     set_last_exit_code,
 )
 from .browser import (
@@ -500,7 +502,9 @@ def read_file(file_path: str, start: int = 1, limit: int = 1000):
         if not host_path.is_file():
             set_last_exit_code(1)
             return f"No such file or directory: {host_path}"
-        return e_read_file(host_path, start, limit)
+        output = e_read_file(host_path, start, limit)
+        set_file_fingerprint(file_repeat_fingerprint(host_path))
+        return output
 
     with tempfile.TemporaryDirectory(prefix="syna-") as temp_dir:
         temp_path = Path(temp_dir)
@@ -508,7 +512,9 @@ def read_file(file_path: str, start: int = 1, limit: int = 1000):
         error = _copy_from_pod(container, file_path, temp_path)
         if error:
             return error
-        output = e_read_file(Path(temp_path, basename(file_path)), start, limit)
+        copied_path = Path(temp_path, basename(file_path))
+        output = e_read_file(copied_path, start, limit)
+        set_file_fingerprint(file_repeat_fingerprint(copied_path))
     return output
 
 

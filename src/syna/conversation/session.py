@@ -2102,8 +2102,10 @@ class AgentSession:
             if result["name"] == "think" or result.get("error"):
                 continue
             signature = result["signature"]
-            counts[signature] = counts.get(signature, 0) + 1
-            count = counts[signature]
+            fingerprint = result.get("repeat_fingerprint")
+            count_key = f"{signature}\0{fingerprint}" if fingerprint else signature
+            counts[count_key] = counts.get(count_key, 0) + 1
+            count = counts[count_key]
             short_signature = signature[:160]
             if count == REPEATED_CALL_LIMIT:
                 self._append_harness_notice(

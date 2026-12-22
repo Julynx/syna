@@ -30,7 +30,9 @@ def _register_tool(monkeypatch: MonkeyPatch, fn):
 
 def test_call_finishing_before_deadline_returns_normally(monkeypatch):
     _register_tool(monkeypatch, lambda: "done")
-    output, timed_out, exit_code = parse.execute_tool_with_timeout(SLOW_TOOL, {}, 5.0)
+    output, timed_out, exit_code, _file_fingerprint = parse.execute_tool_with_timeout(
+        SLOW_TOOL, {}, 5.0
+    )
     assert output == "done"
     assert not timed_out
     assert exit_code is None
@@ -96,7 +98,9 @@ def test_toolcancelled_becomes_the_deadline_notice(monkeypatch):
         raise ToolCancelled("stopped")
 
     _register_tool(monkeypatch, stopping)
-    output, timed_out, _exit_code = parse.execute_tool_with_timeout(SLOW_TOOL, {}, 0.1)
+    output, timed_out, _exit_code, _file_fingerprint = parse.execute_tool_with_timeout(
+        SLOW_TOOL, {}, 0.1
+    )
     assert timed_out
     assert "stopped after 0.1 seconds" in output, output
     assert "nothing is running in the background" in output, output
@@ -117,7 +121,9 @@ def test_grace_completion_delivers_the_real_result(monkeypatch):
         return "late but done"
 
     _register_tool(monkeypatch, late_finisher)
-    output, timed_out, _exit_code = parse.execute_tool_with_timeout(SLOW_TOOL, {}, 0.1)
+    output, timed_out, _exit_code, _file_fingerprint = parse.execute_tool_with_timeout(
+        SLOW_TOOL, {}, 0.1
+    )
     assert output == "late but done"
     assert not timed_out
 
@@ -133,7 +139,9 @@ def test_worker_ignoring_stop_is_detached_with_the_hung_notice(monkeypatch):
         return "lost result"
 
     _register_tool(monkeypatch, hung)
-    output, timed_out, _exit_code = parse.execute_tool_with_timeout(SLOW_TOOL, {}, 0.1)
+    output, timed_out, _exit_code, _file_fingerprint = parse.execute_tool_with_timeout(
+        SLOW_TOOL, {}, 0.1
+    )
     assert timed_out
     assert "hung" in output, output
     assert "may still be running" in output, output
@@ -144,7 +152,9 @@ def test_worker_ignoring_stop_is_detached_with_the_hung_notice(monkeypatch):
 
 def test_untimed_call_waits_for_completion(monkeypatch):
     _register_tool(monkeypatch, lambda: time.sleep(0.3) or "finally")
-    output, timed_out, _exit_code = parse.execute_tool_with_timeout(SLOW_TOOL, {}, None)
+    output, timed_out, _exit_code, _file_fingerprint = parse.execute_tool_with_timeout(
+        SLOW_TOOL, {}, None
+    )
     assert output == "finally"
     assert not timed_out
 

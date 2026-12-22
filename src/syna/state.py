@@ -67,6 +67,18 @@ def pop_last_exit_code() -> int | None:
     return exit_code
 
 
+def set_file_fingerprint(fingerprint: str | None) -> None:
+    """Record the viewed file fingerprint for repeated-call detection."""
+    _call_context.file_fingerprint = fingerprint
+
+
+def pop_file_fingerprint() -> str | None:
+    """Return and clear the viewed file fingerprint of the last tool call."""
+    fingerprint = getattr(_call_context, "file_fingerprint", None)
+    _call_context.file_fingerprint = None
+    return fingerprint
+
+
 class ToolCancelled(Exception):
     """Raised by a tool that honored the harness's stop request.
 

@@ -9,6 +9,7 @@ safety with list content, the compaction transcript placeholder, and
 the dump redaction. No pod, no network: every boundary is faked.
 """
 
+import hashlib
 import json
 import math
 import sys
@@ -35,6 +36,7 @@ from syna.protocol.context import (
     estimate_history_tokens,
 )
 from syna.protocol.images import image_token_cost, redact_image_data
+from syna.state import pop_file_fingerprint
 
 
 def _png_bytes(width: int, height: int) -> bytes:
@@ -74,6 +76,17 @@ def test_inspect_image_attaches_downscaled_png(monkeypatch):
     )
     assert image["data_url"].startswith("data:image/png;base64,")
     assert image["image_tokens"] == math.ceil(1024 * 512 / 750)
+
+
+def test_inspect_image_records_file_fingerprint(monkeypatch):
+    data = _png_bytes(10, 10)
+    _configure_vision(monkeypatch, pod_bytes=data)
+    pop_file_fingerprint()
+
+    result = vision.inspect_image("/workspace/render.png")
+
+    assert "image" in result
+    assert pop_file_fingerprint() == hashlib.sha256(data).hexdigest()
 
 
 def test_inspect_image_small_image_keeps_size(monkeypatch):
@@ -425,6 +438,7 @@ def main():
     run_suite(
         [
             test_inspect_image_attaches_downscaled_png,
+            test_inspect_image_records_file_fingerprint,
             test_inspect_image_small_image_keeps_size,
             test_inspect_image_rejects_non_image,
             test_inspect_image_blocks_text_only_models,
