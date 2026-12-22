@@ -93,6 +93,31 @@ let ws = null;
 let reconnectDelay = 1000;
 let busy = false;
 let replaying = true;
+let replayClassFrame = 0;
+let skipReplayOnOpen = false;
+let skipReplayEvents = false;
+let snapshotEventSeq = 0;
+/* Keep the CSS replay suppression class until the browser has painted the
+   replayed rows, so @starting-style cannot launch their entrance transitions. */
+function setReplaying(value) {
+  replaying = value;
+  if (value) {
+    if (replayClassFrame) {
+      cancelAnimationFrame(replayClassFrame);
+      replayClassFrame = 0;
+    }
+    chat.classList.add("replaying");
+    return;
+  }
+  if (!chat.classList.contains("replaying")) return;
+  if (replayClassFrame) cancelAnimationFrame(replayClassFrame);
+  replayClassFrame = requestAnimationFrame(() => {
+    replayClassFrame = requestAnimationFrame(() => {
+      replayClassFrame = 0;
+      if (!replaying) chat.classList.remove("replaying");
+    });
+  });
+}
 let sessionList = [];
 let activeSessionId = null;
 let switchingSession = false;
@@ -888,7 +913,7 @@ function placeToolRow(row) {
     append(row);
   }
   if (stick) scrollToBottom();
-  updateAmbient();
+  if (!replaying) updateAmbient();
 }
 
 function addToolRow(event) {
@@ -909,7 +934,7 @@ function addToolRow(event) {
     '<span class="tool-text"></span>';
   row.querySelector(".tool-text").textContent = toolEventText(event);
   runningToolRow = row;
-  Sfx.beginToolWait();
+  if (!replaying) Sfx.beginToolWait();
   placeToolRow(row);
 }
 
@@ -1577,11 +1602,13 @@ function finishToolRow(event) {
   row.classList.remove("running");
   if (runningToolRow === row) {
     runningToolRow = null;
-    Sfx.endToolWait();
+    if (!replaying) Sfx.endToolWait();
   }
-  row.classList.add("settling");
-  setTimeout(() => row.classList.remove("settling"), 1200);
-  if (!event.failed) row.classList.add("just-done");
+  if (!replaying) {
+    row.classList.add("settling");
+    setTimeout(() => row.classList.remove("settling"), 1200);
+    if (!event.failed) row.classList.add("just-done");
+  }
   const icon = row.querySelector(".tool-icon");
   const text = row.querySelector(".tool-text");
   if (event.failed) {
@@ -1604,7 +1631,7 @@ function finishToolRow(event) {
       row.addEventListener("click", () => toggleDetail(row));
     }
   }
-  updateAmbient();
+  if (!replaying) updateAmbient();
 }
 
 /* The harness never lets the model see a result while a call is still
@@ -1617,10 +1644,10 @@ function finishStaleToolRows() {
     row.classList.remove("running");
     if (runningToolRow === row) {
       runningToolRow = null;
-      Sfx.endToolWait();
+      if (!replaying) Sfx.endToolWait();
     }
   });
-  if (stale.length) updateAmbient();
+  if (stale.length && !replaying) updateAmbient();
 }
 
 function addFileChip(event) {
@@ -1784,7 +1811,7 @@ function setStatus(kind, label) {
   const widthBefore =
     statusRow.parentNode === chat ? statusRow.getBoundingClientRect().width : 0;
   statusLabel.textContent = label;
-  if (widthBefore && !REDUCE) {
+  if (widthBefore && !REDUCE && !replaying) {
     const widthAfter = statusRow.getBoundingClientRect().width;
     if (widthAfter !== widthBefore) {
       statusRow.animate(
@@ -1841,7 +1868,7 @@ function render(event) {
     error: 1,
     tool_call: event.status === "started" ? 0.35 : 0.5,
   }[event.type];
-  if (kick && window.ambientKick) window.ambientKick(kick);
+  if (!replaying && kick && window.ambientKick) window.ambientKick(kick);
   const snd = {
     model_message: "receive",
     error: "error",
@@ -1852,7 +1879,7 @@ function render(event) {
     event.type === "model_message" &&
     window.Voice &&
     Voice.willNarrate(event.content);
-  if (snd && !narrates) Sfx.play(snd);
+  if (!replaying && snd && !narrates) Sfx.play(snd);
   if (event.type !== "file" && event.type !== "file_sent") closeFileGroup();
   /* A tool run spans every consecutive tool call, so only events the
      user can see may end one: bubbles, file cards, errors, infos.
@@ -1921,7 +1948,7 @@ function render(event) {
       }
       break;
     case "history_done":
-      replaying = false;
+      setReplaying(false);
       if (replayInteraction !== null) dockAsk(replayInteraction);
       replayInteraction = null;
       flushPendingOutbox();
@@ -1941,7 +1968,7 @@ function render(event) {
       }
       if (event.status === "started") addToolRow(event);
       else finishToolRow(event);
-      Sfx.poke();
+      if (!replaying) Sfx.poke();
       if (
         event.status !== "started" &&
         (event.name === "process" || event.name === "subagent")
@@ -2035,7 +2062,7 @@ function resetChatDom() {
   chat.innerHTML = "";
   if (statusRow.parentNode) statusRow.remove();
   toolRun = null;
-  replaying = true;
+  setReplaying(true);
   replayQueue = [];
   replayFlushPending = false;
   runningToolRow = null;
@@ -2289,9 +2316,15 @@ function restoreSessionSnapshot(snapshot) {
     if (session) session.title = snapshot.chat.title;
   }
   updateSessionTitle();
-  replaying = true;
-  for (const event of snapshot.history || []) render(event);
-  replaying = false;
+  setReplaying(true);
+  snapshotEventSeq = 0;
+  for (const event of snapshot.history || []) {
+    if (typeof event.event_seq === "number") {
+      snapshotEventSeq = Math.max(snapshotEventSeq, event.event_seq);
+    }
+    render(event);
+  }
+  setReplaying(false);
   replayInteraction = null;
   const seen = new Set(queuedMessages.map((item) => item.id));
   for (const frozen of snapshot.frozen || []) {
@@ -2354,6 +2387,7 @@ async function switchSession(chatId) {
     await refreshSessions();
     switchingSession = false;
     if (newchatBtn) newchatBtn.disabled = false;
+    skipReplayOnOpen = true;
     connect();
     scheduleSwitchToPending();
   } catch (err) {
@@ -2416,10 +2450,15 @@ function connect() {
   ws.onopen = () => {
     reconnectDelay = 1000;
     banner.classList.remove("visible");
-    resetChatDom();
-    setStatus("working", "Preparing execution environment, please wait...");
+    const preserveSnapshot = skipReplayOnOpen;
+    skipReplayOnOpen = false;
+    skipReplayEvents = preserveSnapshot;
+    if (!preserveSnapshot) {
+      resetChatDom();
+      setStatus("working", "Preparing execution environment, please wait...");
+      updateAmbient();
+    }
     setSendState();
-    updateAmbient();
     refreshSessions().catch(() => {});
     refreshBackgroundList();
   };
@@ -2427,6 +2466,18 @@ function connect() {
   ws.onmessage = (message) => {
     try {
       const event = JSON.parse(message.data);
+      if (skipReplayEvents) {
+        if (event.type === "history_done") {
+          skipReplayEvents = false;
+          setReplaying(false);
+        } else if (
+          typeof event.event_seq === "number" &&
+          event.event_seq > snapshotEventSeq
+        ) {
+          render(event);
+        }
+        return;
+      }
       if (replaying) {
         replayQueue.push(event);
         scheduleReplayFlush();
@@ -2440,6 +2491,8 @@ function connect() {
 
   ws.onclose = () => {
     if (tabLocked) return;
+    skipReplayOnOpen = false;
+    skipReplayEvents = false;
     busy = false;
     environmentReady = false;
     resetAskState();

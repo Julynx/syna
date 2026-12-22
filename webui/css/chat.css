@@ -35,6 +35,16 @@
   transition-property: opacity, filter;
 }
 
+/* History replay inserts the whole transcript at once. Suppress entrance
+   transitions and keyframes for those rows so long chats do not animate
+   dozens of blurred cards simultaneously. */
+#chat.replaying *,
+#chat.replaying *::before,
+#chat.replaying *::after {
+  animation: none !important;
+  transition: none !important;
+}
+
 @media (min-width: 1024px) {
   #chat > * {
     max-width: 1060px;
