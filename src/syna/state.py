@@ -15,6 +15,7 @@ from contextlib import ExitStack
 
 from bollard import Container, DockerClient, EndpointDiscoveryError
 
+from . import pod_image as _pod_image
 from . import pod_init
 from .capabilities.rewind import forget_pod as _forget_rewind_pod
 from .capabilities.rewind import snapshot as _rewind_snapshot
@@ -35,6 +36,8 @@ _global_container: Container | None = None
 # Reentrant: get_container holds it across create_container, which
 # internally re-enters through init_docker_client and the self-heal.
 _init_lock = threading.RLock()
+_pod_image_lock = threading.Lock()
+_active_pod_image: str | None = None
 
 
 def next_call_index() -> int:
@@ -249,6 +252,32 @@ def _reset_dead_client(*, strict: bool = False) -> None:
             stack.close()
 
 
+def active_pod_image() -> str:
+    """Return the cached preinstalled image when present, else the base image."""
+    global _active_pod_image
+    if _active_pod_image is not None:
+        return _active_pod_image
+    if client is None:
+        return CONTAINER_IMAGE
+    tag = _pod_image.pod_image_tag(CONTAINER_IMAGE)
+    if _pod_image.image_exists(client, tag):
+        _active_pod_image = tag
+        return tag
+    return CONTAINER_IMAGE
+
+
+def prepare_pod_image() -> str | None:
+    """Build the cached pod image if needed and select it for future pods."""
+    global _active_pod_image
+    if client is None:
+        init_docker_client()
+    with _pod_image_lock:
+        tag = _pod_image.ensure_pod_image(client, CONTAINER_IMAGE)
+    if tag is not None:
+        _active_pod_image = tag
+    return tag
+
+
 def create_container(
     shared_copy_sink=None,
     *,
@@ -256,6 +285,7 @@ def create_container(
     name: str | None = None,
     labels: dict[str, str] | None = None,
     copy_shared: bool = True,
+    image: str | None = None,
 ) -> Container:
     """Initialize the shared Docker client if needed and run a new container.
 
@@ -265,6 +295,11 @@ def create_container(
     ``volumes`` maps a Docker volume name to its destination path in the
     pod, so per-chat data survives container removal without exposing
     one chat's files to another chat's pod.
+
+    When a cached pod image built by ``prepare_pod_image`` exists, it is
+    used instead of the base image so switches do not repeat apt installs.
+    The image is still immutable and shared read-only; each container has
+    a fresh writable layer and only its own volumes.
 
     Pod initialization steps (`pod_init`) run right after start and
     block until finished, so the pod is never handed over in a
@@ -280,6 +315,7 @@ def create_container(
     """
     if client is None:
         init_docker_client()
+    selected_image = image or active_pod_image()
     run_options: dict = {
         "command": "sleep infinity",
         "HostConfig": build_pod_host_config(),
@@ -290,19 +326,31 @@ def create_container(
         run_options["name"] = name
     if labels:
         run_options["Labels"] = labels
+    global _active_pod_image
     try:
-        container = client.run_container(CONTAINER_IMAGE, **run_options)
+        container = client.run_container(selected_image, **run_options)
     except Exception as exc:
         if not _is_connection_error(exc):
-            raise
-        get_logger().warning(
-            "The container engine endpoint appears to have gone stale (%s);"
-            " re-initializing the client and retrying once.",
-            exc,
-        )
-        _reset_dead_client()
-        init_docker_client()
-        container = client.run_container(CONTAINER_IMAGE, **run_options)
+            if selected_image == CONTAINER_IMAGE:
+                raise
+            get_logger().warning(
+                "Preinstalled pod image %s failed to start (%s);"
+                " falling back to the base image.",
+                selected_image,
+                exc,
+            )
+            _active_pod_image = None
+            selected_image = CONTAINER_IMAGE
+            container = client.run_container(selected_image, **run_options)
+        else:
+            get_logger().warning(
+                "The container engine endpoint appears to have gone stale (%s);"
+                " re-initializing the client and retrying once.",
+                exc,
+            )
+            _reset_dead_client()
+            init_docker_client()
+            container = client.run_container(selected_image, **run_options)
     results = pod_init.run_pod_init_steps(container)
     pod_init.record_init_results(container, results)
     shared_report = pod_init.copy_shared_dir(container) if copy_shared else None

@@ -48,10 +48,14 @@ summaries) arrive wrapped in `<harness_notice>` tags. All system-originated
 content is additionally framed by sentinel channels (see `channel.py`) so the
 model cannot forge it.
 
-Most tools execute inside a per-session Docker/Podman container (image
-`python:3.14-trixie`, managed through the `bollard` client), giving the model
-a sandboxed Debian machine ("the pod") in which it can run commands and
-create files with full root access.
+Most tools execute inside a per-session Docker/Podman container (derived from
+the `python:3.14-trixie` base image, managed through the `bollard` client),
+giving the model a sandboxed Debian machine ("the pod") in which it can run
+commands and create files with full root access. At server startup Syna
+builds and caches a content-addressed `syna-pod` image with `git` and
+`dnscrypt-proxy` preinstalled, so switching sessions does not repeat package
+installation. If the build fails, pods fall back to the base image and the
+existing install-on-start path.
 
 The opt-in `--unleashed` launch mode is available on both `syna-cli` and the
 `syna`/`syna-server` web entrypoints. It skips engine setup and container
@@ -470,10 +474,11 @@ Global Docker client plus per-thread container registry and per-call context.
   travel base64-encoded and their env values are `shlex.quote`d, so a
   config-controlled value cannot break out into the surrounding
   `bash -c`; the DoH step
-  installs `dnscrypt-proxy`, points the pod resolver at Quad9's
-  unfiltered endpoint over HTTPS (`pod_doh_uri`, `pod_doh_bootstrap`,
-  `pod_doh_bootstrap_alt`, pinned inside dnscrypt stamps), and enables
-  transparent HTTP/3 for curl, and the rewind step installs git and prepares the shadow
+  uses the preinstalled `dnscrypt-proxy` (installing it only when missing),
+  points the pod resolver at Quad9's unfiltered endpoint over HTTPS
+  (`pod_doh_uri`, `pod_doh_bootstrap`, `pod_doh_bootstrap_alt`, pinned inside
+  dnscrypt stamps), and enables transparent HTTP/3 for curl, and the rewind
+  step uses the preinstalled git and prepares the shadow
    snapshot store the web UI's rewind feature snapshots the workspace
    with (git dir `REWIND_SNAP_DIR`, work tree `REWIND_SNAP_ROOT`, both
    under `pod_init`); each step's result is recorded per pod

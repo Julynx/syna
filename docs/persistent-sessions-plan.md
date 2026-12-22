@@ -367,13 +367,15 @@ At server startup there are no live managed pods. The server removes leftover Sy
 Creating a pod for chat B:
 
 1. Ensure no pod for this client exists and no other pod is using B's volume.
-2. Create the container from the fixed base image with the chat's workspace volume mounted at `/workspace`.
+2. Create the container from the selected pod image with the chat's workspace volume mounted at `/workspace`.
 3. Mount only that chat's upload directory at its upload path.
 4. Run normal pod initialization against the fresh container.
 5. Reconstruct the chat runtime from persisted state.
 6. Mark B ready only after the runtime can accept messages.
 
-The pod starts with the base image's system state, not with packages installed in a previous pod. Initialization must be safe to retry after failure, and a failed initialization must not mark the chat ready.
+The pod starts with the fresh base system state, not with packages installed in a previous pod. Initialization must be safe to retry after failure, and a failed initialization must not mark the chat ready.
+
+To keep switching fast, the server builds and caches a content-addressed `syna-pod` image with the base packages its init scripts would otherwise install (`git` and `dnscrypt-proxy`). The image is shared read-only; every container still has a fresh writable layer and only its own volumes. Pod initialization writes runtime configuration and starts services but skips package installation when the binaries are present. If the image cannot be built, pods fall back to the base image and the install-on-start path. The server starts the image build in the background at startup so it does not delay serving.
 
 ### 12.3 States
 

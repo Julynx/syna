@@ -1,7 +1,8 @@
 #!/bin/bash
 # Pod DNS-over-HTTPS bootstrap, run once on container creation.
 #
-# Installs dnscrypt-proxy, points the system resolver at a local DoH
+# Uses preinstalled dnscrypt-proxy, installing it only when missing, points
+# the system resolver at a local DoH
 # listener (fed by the resolver stamp built on the host), and gives curl
 # transparent HTTP/3, which races QUIC against TCP and falls back
 # automatically for sites that do not offer h3. Everything fails open:
@@ -18,11 +19,16 @@ fail() { say "FAILED: $*"; exit 1; }
 
 [ "$(id -u)" = "0" ] || fail "must run as root"
 
-export DEBIAN_FRONTEND=noninteractive
-apt-get update -qq >/dev/null 2>&1 || fail "apt-get update"
-apt-get install -y -qq dnscrypt-proxy >/dev/null 2>&1 || fail "apt-get install dnscrypt-proxy"
 DCP_BIN="$(command -v dnscrypt-proxy || true)"
+if [ -z "$DCP_BIN" ]; then
+  export DEBIAN_FRONTEND=noninteractive
+  apt-get update -qq >/dev/null 2>&1 || fail "apt-get update"
+  apt-get install -y -qq dnscrypt-proxy >/dev/null 2>&1 ||
+    fail "apt-get install dnscrypt-proxy"
+  DCP_BIN="$(command -v dnscrypt-proxy || true)"
+fi
 [ -n "$DCP_BIN" ] || fail "dnscrypt-proxy binary not found"
+mkdir -p /etc/dnscrypt-proxy || fail "mkdir /etc/dnscrypt-proxy"
 
 # Minimal config: one static DoH server, no resolver-list downloads. The
 # stamp pins the bootstrap IP, so the provider hostname is never resolved
@@ -66,7 +72,7 @@ fi
 nohup "$DCP_BIN" -config /etc/dnscrypt-proxy/dnscrypt-proxy.toml >/var/log/dnscrypt-proxy.log 2>&1 &
 
 ready=0
-for _ in $(seq 1 30); do
+for _ in $(seq 1 120); do
   if python3 - "$LISTEN" <<'PY' >/dev/null 2>&1
 import socket
 import struct
@@ -76,13 +82,13 @@ host, port = sys.argv[1].rsplit(":", 1)
 query = struct.pack(">HHHHHH", 0x5A1D, 0x0100, 1, 0, 0, 0)
 query += b"\x07example\x03com\x00" + struct.pack(">HH", 1, 1)
 sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-sock.settimeout(2)
+sock.settimeout(0.2)
 sock.sendto(query, (host, int(port)))
 data, _ = sock.recvfrom(4096)
 raise SystemExit(0 if data[3] & 0x0F == 0 else 1)
 PY
   then ready=1; break; fi
-  sleep 1
+  sleep 0.1
 done
 [ "$ready" = "1" ] || {
   tail -n 5 /var/log/dnscrypt-proxy.log 2>/dev/null

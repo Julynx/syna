@@ -107,6 +107,7 @@ from .state import (
     create_container,
     destroy_container,
     engine_error_text,
+    prepare_pod_image,
     register_container,
     remove_volume,
     unregister_container,
@@ -3040,6 +3041,17 @@ def run_server(host: str, port: int) -> None:
         bridge.uninstall()
 
 
+def _prepare_pod_image():
+    """Warm the cached pod image in the background at server startup."""
+    try:
+        image = prepare_pod_image()
+    except Exception:
+        logger.exception("Pod image preparation failed; using the base image.")
+        return
+    if image:
+        logger.info("Pod image is ready for subsequent sessions: %s", image)
+
+
 def main():
     """Start the Syna web server."""
     parser = argparse.ArgumentParser(prog="syna")
@@ -3065,6 +3077,11 @@ def main():
             cleanup_managed_containers()
         except Exception:
             logger.exception("Could not clean up stale Syna pods")
+        threading.Thread(
+            target=_prepare_pod_image,
+            name="syna-pod-image",
+            daemon=True,
+        ).start()
     global AUTH_TOKEN
     AUTH_TOKEN = secrets.token_urlsafe(32)
     port = _server_port()
