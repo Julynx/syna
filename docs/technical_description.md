@@ -495,8 +495,9 @@ Global Docker client plus per-thread container registry and per-call context.
   initialization, so every new chat starts with the user's shared
   files. It fails open like the init steps: a failing entry is logged
   and skipped, a dead pod skips the copy, and the chat notice
-  (`Copied N dirs/files/items from <host path> into /workspace/shared.`)
-  lists only what actually landed. When the directory is empty or
+  (`Loaded N dirs/files/items from <host path>.`, with a host path under
+  the user's home shown as `~`) lists only what actually landed. When the
+  directory is empty or
   absent nothing is copied, no notice is pushed, and the system
   prompt's Environment bullet is dropped entirely (the prompt names the
   pod path and warns that a credential found there enables an action

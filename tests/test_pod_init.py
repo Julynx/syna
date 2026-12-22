@@ -311,6 +311,9 @@ def test_copy_shared_dir_skips_empty_and_fails_open(monkeypatch):
 def test_shared_copy_notice_counts_dirs_files_and_items(monkeypatch):
     home = Path(tempfile.mkdtemp())
     monkeypatch.setattr(pod_init, "get_data_home", lambda: home)
+    monkeypatch.setattr(
+        pod_init, "_home_directory", lambda: Path(tempfile.mkdtemp()) / "home"
+    )
     case = 0
 
     def report(names):
@@ -331,20 +334,35 @@ def test_shared_copy_notice_counts_dirs_files_and_items(monkeypatch):
 
     first = report(["notes"])
     assert pod_init.shared_copy_notice(first) == (
-        f"Copied 1 dir from {first['host_path']} into /workspace/shared."
+        f"Loaded 1 dir from {first['host_path']}."
     )
     two_dirs = report(["a", "b"])
     assert pod_init.shared_copy_notice(two_dirs) == (
-        f"Copied 2 dirs from {two_dirs['host_path']} into /workspace/shared."
+        f"Loaded 2 dirs from {two_dirs['host_path']}."
     )
     two_files = report(["a.txt", "b.txt"])
     assert pod_init.shared_copy_notice(two_files) == (
-        f"Copied 2 files from {two_files['host_path']} into /workspace/shared."
+        f"Loaded 2 files from {two_files['host_path']}."
     )
     mixed = report(["a", "b.txt"])
     assert pod_init.shared_copy_notice(mixed) == (
-        f"Copied 2 items from {mixed['host_path']} into /workspace/shared."
+        f"Loaded 2 items from {mixed['host_path']}."
     )
+
+
+def test_shared_copy_notice_shortens_home_directory(monkeypatch):
+    home = Path(tempfile.mkdtemp())
+    shared = home / "Documents" / "Projects" / "syna" / "shared"
+    shared.mkdir(parents=True)
+    (shared / "notes.txt").write_text("x", encoding="utf-8")
+    monkeypatch.setattr(pod_init, "_home_directory", lambda: home)
+    report = {
+        "host_path": shared,
+        "pod_path": "/workspace/shared",
+        "copied": ["notes.txt"],
+    }
+    expected = str(Path("~") / "Documents" / "Projects" / "syna" / "shared")
+    assert pod_init.shared_copy_notice(report) == (f"Loaded 1 file from {expected}.")
 
 
 def test_system_prompt_names_the_shared_directory(monkeypatch):
@@ -403,7 +421,7 @@ def test_create_container_delivers_the_shared_copy_sink(monkeypatch):
     state.create_container(shared_copy_sink=sink_reports.append)
     assert len(sink_reports) == 1
     assert sink_reports[0]["copied"] == ["keys.txt"]
-    assert "Copied 1 file" in pod_init.shared_copy_notice(sink_reports[0])
+    assert "Loaded 1 file" in pod_init.shared_copy_notice(sink_reports[0])
 
 
 def test_create_container_skips_the_sink_when_shared_is_empty(monkeypatch):
@@ -447,6 +465,7 @@ def main():
             test_copy_shared_dir_copies_files_and_dirs,
             test_copy_shared_dir_skips_empty_and_fails_open,
             test_shared_copy_notice_counts_dirs_files_and_items,
+            test_shared_copy_notice_shortens_home_directory,
             test_create_container_delivers_the_shared_copy_sink,
             test_create_container_skips_the_sink_when_shared_is_empty,
             test_system_prompt_names_the_shared_directory,

@@ -302,6 +302,20 @@ def copy_shared_dir(container: Container) -> dict | None:
     return report
 
 
+def _home_directory() -> Path:
+    """Return the user's home directory for display-path shortening."""
+    return Path.home()
+
+
+def _host_display_path(path: Path) -> str:
+    """Render a host path under the user's home directory with a ~ prefix."""
+    try:
+        relative = path.resolve().relative_to(_home_directory().resolve())
+    except ValueError:
+        return str(path)
+    return str(Path("~") / relative)
+
+
 def shared_copy_notice(report: dict) -> str:
     """The chat info message for one completed shared-directory copy."""
     copied: list[str] = report["copied"]
@@ -314,4 +328,4 @@ def shared_copy_notice(report: dict) -> str:
         noun = "file" if files == 1 else "files"
     else:
         noun = "items"
-    return f"Copied {len(copied)} {noun} from {host_dir} into {report['pod_path']}."
+    return f"Loaded {len(copied)} {noun} from {_host_display_path(host_dir)}."
