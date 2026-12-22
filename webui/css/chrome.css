@@ -13,6 +13,274 @@ header {
   border-bottom: 1px solid var(--border);
 }
 
+/* The session selector is centered independently of the brand and the
+   action cluster, so its position never jumps as buttons appear. */
+.session-title-btn {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 6;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  max-width: min(42vw, 520px);
+  padding: 6px 12px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    background-color 160ms ease,
+    border-color 160ms ease;
+}
+
+.session-title-btn:hover,
+.session-title-btn:focus-visible {
+  background: var(--surface-soft);
+  border-color: var(--glass-line);
+  outline: none;
+}
+
+.session-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.session-title-arrow {
+  flex: none;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1;
+  transform: translateY(-1px);
+}
+
+.tab-lock[hidden] {
+  display: none;
+}
+
+.tab-lock {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background:
+    radial-gradient(circle at 50% 30%, rgba(99, 102, 241, 0.16), transparent 48%),
+    #0b0d11;
+}
+
+.tab-lock-card {
+  width: min(420px, 100%);
+  padding: 28px 24px 24px;
+  border: 1px solid var(--glass-line);
+  border-radius: 18px;
+  background: #0d1015;
+  box-shadow: var(--glass-shadow);
+  text-align: center;
+}
+
+.tab-lock-card h2 {
+  margin: 0 0 8px;
+  font-size: 19px;
+  line-height: 1.3;
+}
+
+.tab-lock-card p {
+  margin: 0 0 20px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.tab-lock-action {
+  min-height: 40px;
+  padding: 0 20px;
+  border: 1px solid rgba(129, 140, 248, 0.48);
+  border-radius: 999px;
+  background: rgba(99, 102, 241, 0.2);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.tab-lock-action:hover,
+.tab-lock-action:focus-visible {
+  background: rgba(99, 102, 241, 0.34);
+  outline: none;
+}
+
+.sessions-modal[hidden] {
+  display: none;
+}
+
+.sessions-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+}
+
+.sessions-modal-backdrop {
+  position: absolute;
+  inset: 0;
+  background: rgba(4, 6, 10, 0.68);
+  backdrop-filter: blur(6px);
+}
+
+.sessions-modal-panel {
+  position: relative;
+  z-index: 1;
+  width: min(620px, 100%);
+  max-height: min(78dvh, 720px);
+  display: flex;
+  flex-direction: column;
+  padding: 16px;
+  border: 1px solid var(--glass-line);
+  border-radius: 18px;
+  background: #0d1015;
+  box-shadow: var(--glass-shadow);
+}
+
+.sessions-modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 2px 2px 12px;
+}
+
+.sessions-modal-head h2 {
+  margin: 0;
+  font-size: 16px;
+  letter-spacing: 0.01em;
+}
+
+.session-list,
+.mobile-session-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.session-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 4px 6px 4px 12px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  color: var(--text);
+}
+
+.session-row:hover,
+.session-row:focus-within {
+  background: var(--surface-soft);
+  border-color: var(--glass-line);
+}
+
+.session-row.active {
+  background: rgba(99, 102, 241, 0.14);
+  border-color: rgba(129, 140, 248, 0.32);
+}
+
+.session-row-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 13.5px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.session-row-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.session-row-check {
+  flex: none;
+  color: var(--accent);
+  font-size: 12px;
+}
+
+.session-row-actions {
+  display: inline-flex;
+  flex: none;
+  gap: 2px;
+}
+
+.session-row-action {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.session-row-action:hover,
+.session-row-action:focus-visible {
+  color: var(--text);
+  background: var(--surface-soft);
+  outline: none;
+}
+
+.session-row-rename {
+  flex: 1;
+  min-width: 0;
+  height: 34px;
+  padding: 0 9px;
+  border: 1px solid var(--glass-line);
+  border-radius: 8px;
+  background: var(--surface-soft);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+}
+
+.session-row-rename:focus {
+  outline: 1px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.session-empty {
+  padding: 18px 10px;
+  color: var(--muted);
+  font-size: 13px;
+  text-align: center;
+}
+
+.menu-sessions {
+  display: none;
+}
+
 /* The right-side button cluster. The auto margin is the fallback that
    keeps the cluster on the edge while the usage chip is hidden; when
    the chip is visible it takes the push over (see :has below). */
@@ -261,6 +529,24 @@ body.dragging #drop-overlay {
     padding: 10px 14px;
   }
 
+  .session-title-btn {
+    max-width: 48vw;
+    padding: 6px 8px;
+    pointer-events: none;
+    cursor: default;
+    font-size: 13px;
+  }
+
+  .session-title-btn:hover,
+  .session-title-btn:focus-visible {
+    background: transparent;
+    border-color: transparent;
+  }
+
+  .session-title-arrow {
+    display: none;
+  }
+
   #menu-btn {
     display: grid;
     width: 38px;
@@ -341,5 +627,36 @@ body.dragging #drop-overlay {
     display: inline;
     font-size: 13px;
     font-weight: 500;
+  }
+
+  .menu-sessions {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    width: 100%;
+    margin-top: 4px;
+    padding-top: 10px;
+    border-top: 1px solid var(--glass-line);
+  }
+
+  .menu-sessions-title {
+    padding: 0 10px;
+    color: var(--muted);
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+  }
+
+  .mobile-session-list {
+    max-height: 38dvh;
+  }
+
+  .mobile-session-list .session-row {
+    padding-left: 8px;
+  }
+
+  .mobile-session-list .session-row-main {
+    padding: 10px 0;
   }
 }

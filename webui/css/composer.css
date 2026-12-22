@@ -719,6 +719,19 @@ footer {
 .queue-pill.sending .queue-label {
   color: var(--warn);
 }
+.queue-pill.frozen {
+  opacity: 0.82;
+  border-style: dashed;
+}
+.queue-pill.frozen .queue-label {
+  color: var(--muted);
+}
+.queue-action[hidden] {
+  display: none;
+}
+.queue-requeue {
+  color: var(--accent) !important;
+}
 .queue-action {
   flex: none;
   width: 32px;

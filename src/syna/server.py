@@ -101,20 +101,21 @@ from .runtime import (
     session_storage_path,
     workspace_root,
 )
+from .session_store import DEFAULT_CHAT_TITLE, SessionStore
 from .state import (
+    cleanup_managed_containers,
     create_container,
     destroy_container,
     engine_error_text,
     register_container,
+    remove_volume,
     unregister_container,
 )
 from .windows_console import WindowsConsoleControlBridge
 
 CONTAINER_START_TIMEOUT_S = 120
 EVENT_LOG_MAX_ITEMS = 500
-JANITOR_INTERVAL_S = 15
-CONTAINER_STARTING_TEXT = "Starting the container engine, please wait..."
-NEW_CHAT_STOP_TIMEOUT_S = 20
+CONTAINER_STARTING_TEXT = "Preparing execution environment, please wait..."
 IMAGE_CACHE_LIMIT = 32
 # Uploads buffer fully in RAM before landing in the pod or workspace;
 # the cap keeps one request from spiking the process's memory.
@@ -173,6 +174,104 @@ speech_settings = speech.load_speech_settings()
 
 _sessions: dict[str, "SessionRecord"] = {}
 _registry_lock = threading.Lock()
+_session_store: SessionStore | None = None
+_session_store_lock = threading.Lock()
+_switch_locks: dict[str, threading.Lock] = {}
+_switch_locks_guard = threading.Lock()
+_tab_leases: dict[str, dict] = {}
+_tab_leases_lock = threading.Lock()
+
+
+def _tab_lease_for(client_id: str) -> dict | None:
+    """Return a copy of the client's current browser-tab lease."""
+    with _tab_leases_lock:
+        lease = _tab_leases.get(client_id)
+        return dict(lease) if lease else None
+
+
+def _acquire_tab_lease(client_id: str, tab_id: str, *, takeover: bool = False) -> bool:
+    """Grant, keep, or take over a client's interactive browser tab."""
+    if not tab_id:
+        return True
+    with _tab_leases_lock:
+        lease = _tab_leases.get(client_id)
+        if lease and lease["tab_id"] != tab_id:
+            if not takeover:
+                return False
+            subscriber = lease.get("subscriber")
+            if subscriber is not None:
+                subscriber.put({"type": "tab_locked"})
+        _tab_leases[client_id] = {
+            "tab_id": tab_id,
+            "conn_id": None,
+            "subscriber": None,
+        }
+    return True
+
+
+def _attach_tab_connection(
+    client_id: str, tab_id: str, connection_id: str, subscriber
+) -> dict | None:
+    """Bind an accepted WebSocket to the tab lease, or return the old lease."""
+    if not tab_id:
+        return None
+    with _tab_leases_lock:
+        lease = _tab_leases.get(client_id)
+        if lease is None:
+            _tab_leases[client_id] = {
+                "tab_id": tab_id,
+                "conn_id": connection_id,
+                "subscriber": subscriber,
+            }
+            return None
+        if lease["tab_id"] != tab_id:
+            return dict(lease)
+        lease["conn_id"] = connection_id
+        lease["subscriber"] = subscriber
+        return None
+
+
+def _detach_tab_connection(client_id: str, tab_id: str, connection_id: str) -> None:
+    """Release a lease only when its current connection has gone away."""
+    if not tab_id:
+        return
+    with _tab_leases_lock:
+        lease = _tab_leases.get(client_id)
+        if (
+            lease
+            and lease["tab_id"] == tab_id
+            and lease.get("conn_id") == connection_id
+        ):
+            _tab_leases.pop(client_id, None)
+
+
+def _tab_is_current(client_id: str, tab_id: str) -> bool:
+    """Whether a tab still owns the client's interactive lease."""
+    if not tab_id:
+        return True
+    with _tab_leases_lock:
+        lease = _tab_leases.get(client_id)
+        return bool(lease and lease["tab_id"] == tab_id)
+
+
+def get_session_store() -> SessionStore:
+    """Return the process-wide persistent chat store."""
+    global _session_store
+    if _session_store is None:
+        with _session_store_lock:
+            if _session_store is None:
+                _session_store = SessionStore()
+    return _session_store
+
+
+def _switch_lock_for(client_id: str) -> threading.Lock:
+    """Return the serialization lock for one client's session switches."""
+    with _switch_locks_guard:
+        lock = _switch_locks.get(client_id)
+        if lock is None:
+            lock = threading.Lock()
+            _switch_locks[client_id] = lock
+        return lock
 
 
 class SessionRecord:
@@ -185,8 +284,18 @@ class SessionRecord:
     every event, instead of a shared queue splitting them between
     connections."""
 
-    def __init__(self, client_id: str):
+    def __init__(
+        self,
+        client_id: str,
+        chat_id: str | None = None,
+        *,
+        store: SessionStore | None = None,
+    ):
         self.client_id = client_id
+        self.chat_id = chat_id or client_id
+        self.store = store
+        self.fenced = threading.Event()
+        self._transcript_lock = threading.Lock()
         self.inbox: deque = deque()
         self.inbox_ready = threading.Condition()
         self.event_log: list[dict] = []
@@ -201,7 +310,7 @@ class SessionRecord:
         self.container_ready = threading.Event()
         if is_unleashed():
             self.container_ready.set()
-        self.container_starting = False
+        self.container_starting = not is_unleashed() and store is not None
         self.busy = threading.Event()
         self.pending_rewind: dict | None = None
         self.checkpoints_enabled = load_checkpoints_enabled()
@@ -212,11 +321,21 @@ class SessionRecord:
             on_event=self._on_session_event,
             emit_tool_errors=True,
             persist_outputs=True,
-            session_id=client_id,
+            session_id=self.chat_id,
             context_budget_tokens=resolve_context_budget(
                 get_env().get("MODEL") or DEFAULT_MODEL
             ),
         )
+        if self.store is not None:
+            state = self.store.load_transcript(self.chat_id)
+            if state:
+                try:
+                    self.session.import_state(state)
+                except Exception:
+                    logger.exception(
+                        "Could not restore transcript for chat %s", self.chat_id
+                    )
+            self.event_log = self.store.load_events(self.chat_id)
         if is_unleashed():
             registry = processes.registry_for(None, self.session.runtime_key)
             registry.event_sink = self._on_subagent_event
@@ -242,14 +361,30 @@ class SessionRecord:
         self.last_activity = time.time()
 
     def push(self, event: dict, persistent: bool = True):
-        """Log an event and deliver it to every connected WebSocket."""
+        """Log an event, persist it when needed, and notify connected tabs."""
+        store = getattr(self, "store", None)
+        if persistent and store is not None:
+            try:
+                seq = store.append_event(
+                    getattr(self, "chat_id", self.client_id), event
+                )
+                event = {**event, "event_seq": seq}
+            except Exception:
+                logger.exception("Could not persist event for chat %s", self.chat_id)
         with self.event_log_lock:
             if persistent:
+                if event.get("type") == "usage":
+                    self.event_log = [
+                        logged
+                        for logged in self.event_log
+                        if logged.get("type") != "usage"
+                    ]
                 self.event_log.append(event)
                 if len(self.event_log) > EVENT_LOG_MAX_ITEMS:
                     self.event_log.pop(0)
             for subscriber in self.subscribers:
                 subscriber.put(event)
+        return event
 
     def push_usage(self, event: dict):
         """Deliver a usage event and keep only the latest one in the log.
@@ -260,13 +395,27 @@ class SessionRecord:
         never evicted, and a reloaded page restores the chip with the
         current values while the server session still exists.
         """
-        with self.event_log_lock:
-            self.event_log = [
-                logged for logged in self.event_log if logged.get("type") != "usage"
-            ]
-            self.event_log.append(event)
-            for subscriber in self.subscribers:
-                subscriber.put(event)
+        self.push(event)
+
+    def _persist_transcript(self):
+        """Snapshot the model transcript and rewind references."""
+        store = getattr(self, "store", None)
+        if store is None:
+            return
+        try:
+            state = self.session.export_state()
+        except Exception:
+            logger.exception("Could not serialize transcript for %s", self.chat_id)
+            return
+        try:
+            lock = getattr(self, "_transcript_lock", None)
+            if lock is not None:
+                with lock:
+                    store.save_transcript(self.chat_id, state)
+            else:
+                store.save_transcript(self.chat_id, state)
+        except Exception:
+            logger.exception("Could not persist transcript for %s", self.chat_id)
 
     def wait_for_container(self, timeout: float = CONTAINER_START_TIMEOUT_S):
         """Block until this session's container is running."""
@@ -394,12 +543,77 @@ class SessionRecord:
 
     def teardown(self):
         """Signal the worker to stop; it releases the container and temp files."""
+        fenced = getattr(self, "fenced", None)
+        if fenced is not None:
+            fenced.set()
         self.release_pending_question()
         self.session.cancel("session teardown")
         self.shutdown.set()
         with self.inbox_ready:
             self.inbox_ready.notify_all()
         self.stop_background_work()
+
+    def request_switch_stop(self):
+        """Let the current tool finish, then stop without a response turn.
+
+        This is deliberately not ``session.cancel``: the user is merely
+        opening another chat.  The running tool may finish at its own
+        boundary, but no further model request or tool call may start.
+        """
+        self.fenced.set()
+        self.session.request_switch_stop()
+        self.release_pending_question()
+        self.stop_background_work()
+        self._freeze_pending_messages()
+
+    def _freeze_item(self, item: dict) -> None:
+        """Persist one not-started user message in the frozen state."""
+        if item.get("kind") != "message" or item.get("bg_id"):
+            return
+        item_id = item.get("id")
+        content = item.get("content")
+        if not item_id or content is None:
+            return
+        store = getattr(self, "store", None)
+        if store is not None:
+            store.add_frozen_message(
+                self.chat_id,
+                item_id,
+                content,
+                allegro=bool(item.get("allegro")),
+            )
+        self.push({"type": "queued_message_frozen", "id": item_id})
+
+    def _freeze_pending_messages(self):
+        """Move accepted but not-started follow-ups to the frozen state."""
+        pending: list[dict] = []
+        with self.inbox_ready:
+            pending.extend(self.inbox)
+            self.inbox.clear()
+        pending.extend(self.session.take_injections())
+        for item in pending:
+            self._freeze_item(item)
+
+    def requeue_frozen(self, message_id: str) -> bool:
+        """Return one explicitly frozen message to this chat's queue."""
+        if self.fenced.is_set() or not message_id:
+            return False
+        if self.store is not None:
+            stored = self.store.pop_frozen(self.chat_id, message_id)
+            if stored is None:
+                return False
+            item = {
+                "kind": "message",
+                "id": stored["id"],
+                "content": stored["content"],
+                "allegro": bool(stored["allegro"]),
+                "was_queued": True,
+            }
+        else:
+            return False
+        self.enqueue_message(item)
+        self.push({"type": "queued_message_state", "id": message_id, "state": "slow"})
+        return True
 
     def stop_background_work(self):
         """Stop this session's subagents and forget the registry.
@@ -442,6 +656,9 @@ class SessionRecord:
         event into the reconnect history would flood it and evict the
         main conversation.
         """
+        fenced = getattr(self, "fenced", None)
+        if fenced is not None and fenced.is_set():
+            return
         self.push(
             {"type": "subagent_message", "subagent_id": subagent_id, **event},
             persistent=False,
@@ -464,6 +681,9 @@ class SessionRecord:
         background identity so the worker can drop it at dequeue time
         if the outcome is collected in between.
         """
+        fenced = getattr(self, "fenced", None)
+        if fenced is not None and fenced.is_set():
+            return
         self.push(
             {
                 "type": "background_done",
@@ -644,6 +864,7 @@ class SessionRecord:
                 self.push({"type": "error", "text": f"Could not share file: {exc}"})
             event = {key: value for key, value in event.items() if key != "output"}
         self.push(event)
+        self._persist_transcript()
 
     def enqueue_message(self, item: dict):
         """Add one message to the session's inbox and wake the worker."""
@@ -723,6 +944,9 @@ class SessionRecord:
         removed = self.take_message(item_id) is not None
         if not removed:
             removed = self.session.withdraw_injection(item_id) is not None
+        store = getattr(self, "store", None)
+        if not removed and store is not None:
+            removed = store.pop_frozen(self.chat_id, item_id) is not None
         self.push({"type": "queued_message_removed", "id": item_id})
         return removed
 
@@ -760,12 +984,17 @@ class SessionRecord:
         its turn. A rewind request is an inbox item like a message, so it
         runs strictly between turns.
         """
-        if not is_unleashed():
+        if not is_unleashed() and not self.fenced.is_set():
             self._start_container()
+        else:
+            self.container_starting = False
         try:
-            while not self.shutdown.is_set():
+            while not self.shutdown.is_set() and not self.fenced.is_set():
                 item = self._next_message(timeout=1.0)
                 if item is None:
+                    continue
+                if self.fenced.is_set():
+                    self._freeze_item(item)
                     continue
                 if item.get("kind") == "rewind":
                     if (
@@ -808,6 +1037,7 @@ class SessionRecord:
                 self._requeue_injections()
         finally:
             unregister_container()
+            self._persist_transcript()
             if self.container is not None:
                 try:
                     destroy_container(self.container)
@@ -839,9 +1069,43 @@ class SessionRecord:
         going silent forever.
         """
         self.container_starting = True
-        self.push({"type": "status", "text": CONTAINER_STARTING_TEXT}, persistent=False)
+        self.push(
+            {"type": "preparing", "text": CONTAINER_STARTING_TEXT},
+            persistent=False,
+        )
+        previous_epoch = 0
+        volumes = None
+        container_name = None
+        labels = None
         try:
-            self.container = create_container(shared_copy_sink=self._on_shared_copy)
+            if self.store is not None:
+                chat = self.store.get_chat(self.client_id, self.chat_id)
+                if chat is None:
+                    raise RuntimeError(f"Chat {self.chat_id} no longer exists.")
+                previous_epoch = int(chat.get("environment_epoch") or 0)
+                volumes = {
+                    chat["workspace_volume"]: "/workspace",
+                    chat["state_volume"]: "/var/lib/syna",
+                    chat["uploads_volume"]: str(
+                        config.get("upload_dest", "/home/user/uploads")
+                    ),
+                }
+                container_name = (
+                    f"syna-{self.client_id[:10]}-{self.chat_id[:12]}-"
+                    f"{previous_epoch + 1}-{uuid.uuid4().hex[:6]}"
+                )
+                labels = {
+                    "syna.managed": "true",
+                    "syna.client": self.client_id,
+                    "syna.chat": self.chat_id,
+                }
+            self.container = create_container(
+                shared_copy_sink=self._on_shared_copy,
+                volumes=volumes,
+                name=container_name,
+                labels=labels,
+                copy_shared=previous_epoch == 0,
+            )
         except Exception as exc:
             logger.exception("Container creation failed for session %s", self.client_id)
             self.container_starting = False
@@ -856,10 +1120,19 @@ class SessionRecord:
         registry = processes.registry_for(self.container)
         registry.event_sink = self._on_subagent_event
         registry.completion_sink = self._on_background_completion
-        self.session.clear_rewind_points()
+        pod_identity = id(self.container)
+        for point in self.session.rewind_points.values():
+            point["pod"] = pod_identity
+        if self.store is not None:
+            epoch = self.store.increment_environment_epoch(self.chat_id)
+            if previous_epoch > 0:
+                self.session.append_reset_notice()
+            logger.info("Container ready for chat %s (epoch %d)", self.chat_id, epoch)
+            self._persist_transcript()
+        else:
+            logger.info("Container ready for session %s", self.client_id)
         self.container_ready.set()
         self.container_starting = False
-        logger.info("Container ready for session %s", self.client_id)
         self.push({"type": "ready"}, persistent=False)
 
     def _on_shared_copy(self, report: dict):
@@ -1042,6 +1315,7 @@ class SessionRecord:
             )
         self._truncate_event_log_at(key)
         self.push({"type": "history_rewind", "id": key, "content": text})
+        self._persist_transcript()
         logger.info("Rewound session %s to before message %s", self.client_id, key)
 
     def _truncate_event_log_at(self, key: str):
@@ -1063,11 +1337,17 @@ class SessionRecord:
                 self.event_log.clear()
             else:
                 del self.event_log[cut:]
+        store = getattr(self, "store", None)
+        if store is not None:
+            store.rewind_events(self.chat_id, key)
 
     def _run_turn(
         self, user_text: str, allegro: bool = False, rewind_info: dict | None = None
     ):
         self.busy.set()
+        store = getattr(self, "store", None)
+        if store is not None:
+            store.begin_turn(self.chat_id)
         self.push({"type": "busy"}, persistent=False)
         interaction.register_responder(self._answer_question)
         try:
@@ -1082,6 +1362,9 @@ class SessionRecord:
             self.release_pending_question()
             interaction.unregister_responder()
             self.busy.clear()
+            self._persist_transcript()
+            if store is not None:
+                store.end_turn(self.chat_id)
             self.push({"type": "ready"}, persistent=False)
 
 
@@ -1096,6 +1379,16 @@ def _app_version() -> str:
 def _sanitize_client_id(client_id: str) -> str:
     cleaned = re.sub(r"[^a-zA-Z0-9_-]", "", client_id)[:64]
     return cleaned or uuid.uuid4().hex
+
+
+def _maybe_auto_title(record: SessionRecord, content: str) -> str | None:
+    """Apply the first-message session name and broadcast the change."""
+    if record.store is None:
+        return None
+    title = record.store.auto_title(record.chat_id, content)
+    if title is not None:
+        record.push({"type": "session_title", "title": title}, persistent=False)
+    return title
 
 
 def _inbox_item_from_message(data: dict) -> dict | None:
@@ -1119,16 +1412,74 @@ def _inbox_item_from_message(data: dict) -> dict | None:
 
 
 def get_or_create_session(client_id: str) -> SessionRecord:
-    """Return the session for a client id, creating it on first use."""
+    """Return the active chat runtime for a client, creating it on first use."""
     client_id = _sanitize_client_id(client_id)
+    store = get_session_store()
     with _registry_lock:
         record = _sessions.get(client_id)
-        if record is None:
-            logger.info("Creating session for client %s", client_id)
-            record = SessionRecord(client_id)
-            _sessions[client_id] = record
+        if record is not None:
+            record.touch()
+            return record
+        chat = store.get_active_chat(client_id)
+        if chat is None:
+            chat = store.create_chat(client_id, DEFAULT_CHAT_TITLE)
+        logger.info(
+            "Creating chat runtime for client %s chat %s",
+            client_id,
+            chat["chat_id"],
+        )
+        record = SessionRecord(client_id, chat["chat_id"], store=store)
+        _sessions[client_id] = record
         record.touch()
         return record
+
+
+def _stop_runtime_for_switch(record: SessionRecord) -> None:
+    """Drain and retire a chat runtime before its pod is replaced."""
+    record.request_switch_stop()
+    deadline = time.time() + 60 * 60
+    while (
+        record.busy.is_set() or getattr(record, "container_starting", False)
+    ) and time.time() < deadline:
+        time.sleep(0.05)
+    record.teardown()
+    record.worker.join(timeout=30)
+
+
+def _switch_to_chat(client_id: str, target_chat_id: str) -> SessionRecord:
+    """Replace a client's active runtime with a fresh pod for target."""
+    client_id = _sanitize_client_id(client_id)
+    store = get_session_store()
+    with _switch_lock_for(client_id):
+        chat = store.get_chat(client_id, target_chat_id)
+        if chat is None:
+            raise KeyError("Unknown chat.")
+        current = _sessions.get(client_id)
+        if current is not None and current.chat_id == target_chat_id:
+            current.touch()
+            return current
+        store.set_active_chat(client_id, target_chat_id)
+        if current is not None:
+            logger.info(
+                "Switching client %s from chat %s to %s",
+                client_id,
+                current.chat_id,
+                target_chat_id,
+            )
+            _stop_runtime_for_switch(current)
+            with _registry_lock:
+                if _sessions.get(client_id) is current:
+                    _sessions.pop(client_id, None)
+        record = SessionRecord(client_id, target_chat_id, store=store)
+        with _registry_lock:
+            _sessions[client_id] = record
+            record.touch()
+        return record
+
+
+async def switch_to_chat(client_id: str, target_chat_id: str) -> SessionRecord:
+    """Run a chat switch off the event loop."""
+    return await asyncio.to_thread(_switch_to_chat, client_id, target_chat_id)
 
 
 def shutdown_all_sessions():
@@ -1143,39 +1494,19 @@ def shutdown_all_sessions():
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    janitor = asyncio.create_task(_janitor_loop())
+    try:
+        interrupted = await asyncio.to_thread(
+            get_session_store().recover_interrupted_turns
+        )
+        if interrupted:
+            logger.warning(
+                "Marked %d interrupted chat turn(s) from the previous process.",
+                len(interrupted),
+            )
+    except Exception:
+        logger.exception("Could not reconcile chat turns at startup")
     yield
-    janitor.cancel()
     await asyncio.to_thread(shutdown_all_sessions)
-
-
-async def _janitor_loop():
-    """Tear down sessions left disconnected and idle past the timeout.
-
-    One loop for the server's lifetime: a raising teardown is logged
-    and skipped, because a dead janitor would leak every later
-    disconnected session permanently.
-    """
-    timeout_s = config.get("session_idle_timeout_min", 15) * 60
-    while True:
-        await asyncio.sleep(JANITOR_INTERVAL_S)
-        try:
-            now = time.time()
-            with _registry_lock:
-                stale = [
-                    client_id
-                    for client_id, record in _sessions.items()
-                    if not record.connected
-                    and not record.busy.is_set()
-                    and now - record.last_activity > timeout_s
-                ]
-                for client_id in stale:
-                    _sessions[client_id].teardown()
-                    _sessions.pop(client_id)
-            for client_id in stale:
-                logger.info("Reaped idle session %s", client_id)
-        except Exception:
-            logger.exception("Session janitor pass failed; continuing.")
 
 
 app = FastAPI(lifespan=lifespan)
@@ -1506,34 +1837,216 @@ async def upload_file(client_id: str, file: UploadFile, dest: str | None = None)
     return {"status": "ok", "name": safe_name, "dest": destination}
 
 
+def _public_chat(chat: dict, active_chat_id: str | None = None) -> dict:
+    """Serialize the safe chat metadata sent to the browser."""
+    result = {
+        "id": chat["chat_id"],
+        "chat_id": chat["chat_id"],
+        "title": chat["title"],
+        "created_at": chat["created_at"],
+        "updated_at": chat["updated_at"],
+        "active": (chat["chat_id"] == active_chat_id)
+        if active_chat_id is not None
+        else bool(chat.get("active")),
+    }
+    return result
+
+
+def _delete_chat_sync(client_id: str, chat_id: str) -> tuple[dict | None, str | None]:
+    """Delete one chat, its pod, and its volumes, then keep a live chat."""
+    client_id = _sanitize_client_id(client_id)
+    store = get_session_store()
+    with _switch_lock_for(client_id):
+        existing = store.get_chat(client_id, chat_id)
+        if existing is None:
+            return None, None
+        with _registry_lock:
+            current = _sessions.get(client_id)
+        if current is not None and current.chat_id == chat_id:
+            _stop_runtime_for_switch(current)
+            with _registry_lock:
+                if _sessions.get(client_id) is current:
+                    _sessions.pop(client_id, None)
+        removed = store.delete_chat(client_id, chat_id)
+        if removed is None:
+            return None, None
+        for name in (
+            removed.get("workspace_volume"),
+            removed.get("state_volume"),
+            removed.get("uploads_volume"),
+        ):
+            if name:
+                remove_volume(name)
+        active = store.get_active_chat(client_id)
+        if active is None:
+            active = store.create_chat(client_id, DEFAULT_CHAT_TITLE)
+        next_id = active["chat_id"]
+        with _registry_lock:
+            if (
+                _sessions.get(client_id) is None
+                and current
+                and current.chat_id == chat_id
+            ):
+                _sessions[client_id] = SessionRecord(client_id, next_id, store=store)
+        return removed, next_id
+
+
+@app.get("/api/sessions/{client_id}/chats")
+async def list_sessions(client_id: str):
+    """List the client's persistent chats."""
+    client_id = _sanitize_client_id(client_id)
+    store = get_session_store()
+    store.ensure_client(client_id)
+    chats = store.list_chats(client_id)
+    active = store.ensure_client(client_id).get("active_chat_id")
+    return {
+        "active_chat_id": active,
+        "chats": [_public_chat(chat, active) for chat in chats],
+    }
+
+
+@app.post("/api/sessions/{client_id}/chats")
+async def create_session(client_id: str, request: Request):
+    """Create a chat and select it through the normal switch path."""
+    client_id = _sanitize_client_id(client_id)
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    store = get_session_store()
+    command_id = str(body.get("command_id") or "")
+    cached = store.command_result(client_id, command_id)
+    if cached is not None:
+        return cached
+    title = str(body.get("title") or DEFAULT_CHAT_TITLE).strip() or DEFAULT_CHAT_TITLE
+    chat = store.create_chat(client_id, title, select=False)
+    try:
+        await switch_to_chat(client_id, chat["chat_id"])
+    except Exception as exc:
+        logger.exception("Could not activate newly created chat %s", chat["chat_id"])
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+    response = {
+        "status": "ok",
+        "chat": _public_chat(chat, chat["chat_id"]),
+        "active_chat_id": chat["chat_id"],
+    }
+    store.record_command(client_id, command_id, response)
+    return response
+
+
+@app.get("/api/sessions/{client_id}/chats/{chat_id}")
+async def get_session_snapshot(client_id: str, chat_id: str):
+    """Return one chat's snapshot for immediate display before a switch."""
+    client_id = _sanitize_client_id(client_id)
+    store = get_session_store()
+    chat = store.get_chat(client_id, chat_id)
+    if chat is None:
+        raise HTTPException(status_code=404, detail="Unknown chat.")
+    active = store.get_active_chat(client_id)
+    with _registry_lock:
+        runtime = _sessions.get(client_id)
+    history = store.load_events(chat_id)
+    frozen = store.list_frozen(chat_id)
+    return {
+        "chat": _public_chat(chat, active["chat_id"] if active else None),
+        "active_chat_id": active["chat_id"] if active else None,
+        "history": history,
+        "frozen": frozen,
+        "busy": bool(runtime and runtime.chat_id == chat_id and runtime.busy.is_set()),
+        "starting": bool(
+            runtime
+            and runtime.chat_id == chat_id
+            and getattr(runtime, "container_starting", False)
+        ),
+    }
+
+
+@app.patch("/api/sessions/{client_id}/chats/{chat_id}")
+async def rename_session(client_id: str, chat_id: str, request: Request):
+    """Rename a chat; this also prevents later automatic naming."""
+    client_id = _sanitize_client_id(client_id)
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    title = str(body.get("title") or "").strip()
+    if not title:
+        raise HTTPException(status_code=400, detail="A title is required.")
+    store = get_session_store()
+    if not store.rename_chat(client_id, chat_id, title):
+        raise HTTPException(status_code=404, detail="Unknown chat.")
+    chat = store.get_chat(client_id, chat_id)
+    return {"status": "ok", "chat": _public_chat(chat)}  # type: ignore[arg-type]
+
+
+@app.delete("/api/sessions/{client_id}/chats/{chat_id}")
+async def delete_session(client_id: str, chat_id: str):
+    """Delete a chat and everything it owns."""
+    client_id = _sanitize_client_id(client_id)
+    removed, next_id = await asyncio.to_thread(_delete_chat_sync, client_id, chat_id)
+    if removed is None:
+        raise HTTPException(status_code=404, detail="Unknown chat.")
+    store = get_session_store()
+    active = store.get_active_chat(client_id)
+    return {
+        "status": "ok",
+        "deleted": removed["chat_id"],
+        "active_chat_id": active["chat_id"] if active else next_id,
+    }
+
+
+@app.post("/api/sessions/{client_id}/chats/{chat_id}/activate")
+async def activate_session(client_id: str, chat_id: str):
+    """Switch to an existing chat."""
+    client_id = _sanitize_client_id(client_id)
+    store = get_session_store()
+    if store.get_chat(client_id, chat_id) is None:
+        raise HTTPException(status_code=404, detail="Unknown chat.")
+    record = await switch_to_chat(client_id, chat_id)
+    active = store.get_chat(client_id, record.chat_id)
+    return {
+        "status": "ok",
+        "active_chat_id": record.chat_id,
+        "chat": _public_chat(active, record.chat_id) if active else None,
+    }
+
+
+@app.post("/api/sessions/{client_id}/tab/acquire")
+async def acquire_tab(client_id: str, request: Request):
+    """Return whether this tab may become the interactive client tab."""
+    client_id = _sanitize_client_id(client_id)
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    tab_id = str(body.get("tab_id") or "")
+    active = _acquire_tab_lease(client_id, tab_id, takeover=False)
+    return {"active": active, "tab_id": tab_id}
+
+
+@app.post("/api/sessions/{client_id}/tab/takeover")
+async def takeover_tab(client_id: str, request: Request):
+    """Take the interactive lease from another tab of the same client."""
+    client_id = _sanitize_client_id(client_id)
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    tab_id = str(body.get("tab_id") or "")
+    if not tab_id:
+        raise HTTPException(status_code=400, detail="A tab id is required.")
+    _acquire_tab_lease(client_id, tab_id, takeover=True)
+    return {"active": True, "tab_id": tab_id}
+
+
 @app.post("/api/new-chat/{client_id}")
 async def new_chat(client_id: str):
-    """Reset a session: stop any running turn, destroy the VM and drop the
-    conversation so the next connection starts completely fresh.
-
-    Returns before the client reconnects; the replacement session (with a
-    new container) is created on the next WebSocket connect. If a turn is
-    still stuck past the stop timeout, teardown proceeds anyway; the old
-    worker finishes cleaning up in the background while the client gets a
-    brand new session.
-    """
-    with _registry_lock:
-        record = _sessions.get(client_id)
-    if record is None:
-        return {"status": "ok", "reset": False}
-    logger.info("New chat requested for session %s", client_id)
-    if record.busy.is_set():
-        record.session.cancel()
-        record.release_pending_question()
-        deadline = time.time() + NEW_CHAT_STOP_TIMEOUT_S
-        while record.busy.is_set() and time.time() < deadline:
-            await asyncio.sleep(0.1)
-    record.teardown()
-    await asyncio.to_thread(record.worker.join, 10)
-    with _registry_lock:
-        _sessions.pop(client_id, None)
-    await asyncio.to_thread(_reset_browser)
-    return {"status": "ok", "reset": True}
+    """Create a fresh chat and switch to it (legacy route)."""
+    client_id = _sanitize_client_id(client_id)
+    store = get_session_store()
+    chat = store.create_chat(client_id, DEFAULT_CHAT_TITLE, select=False)
+    await switch_to_chat(client_id, chat["chat_id"])
+    return {"status": "ok", "chat": _public_chat(chat, chat["chat_id"])}
 
 
 def _route_rewind(record: SessionRecord, key: str, mode: str):
@@ -2311,9 +2824,18 @@ async def websocket_endpoint(websocket: WebSocket, client_id: str):
             return
     await websocket.accept()
     client_id = _sanitize_client_id(client_id)
+    tab_id = str(websocket.query_params.get("tab") or "")
+    connection_id = uuid.uuid4().hex
+    subscriber: queue.Queue = queue.Queue()
+    lease = _attach_tab_connection(client_id, tab_id, connection_id, subscriber)
+    if lease is not None:
+        await websocket.send_json({"type": "tab_locked"})
+        await websocket.close()
+        return
     try:
         record = get_or_create_session(client_id)
     except Exception as exc:
+        _detach_tab_connection(client_id, tab_id, connection_id)
         logger.exception("Session creation failed for client %s", client_id)
         await websocket.send_json(
             {"type": "error", "text": f"Could not start a session: {exc}"}
@@ -2322,7 +2844,6 @@ async def websocket_endpoint(websocket: WebSocket, client_id: str):
         return
     record.touch()
 
-    subscriber: queue.Queue = queue.Queue()
     with record.event_log_lock:
         history = list(record.event_log)
         record.subscribers.append(subscriber)
@@ -2336,7 +2857,14 @@ async def websocket_endpoint(websocket: WebSocket, client_id: str):
         # non-persistent by design, so nothing in the log would ever
         # clear the pill after a reload. One authoritative live event
         # settles the client on the worker's actual turn state.
-        await websocket.send_json({"type": "busy" if record.busy.is_set() else "ready"})
+        if record.container_starting:
+            await websocket.send_json(
+                {"type": "preparing", "text": CONTAINER_STARTING_TEXT}
+            )
+        else:
+            await websocket.send_json(
+                {"type": "busy" if record.busy.is_set() else "ready"}
+            )
     except Exception:
         with record.event_log_lock:
             if subscriber in record.subscribers:
@@ -2345,16 +2873,18 @@ async def websocket_endpoint(websocket: WebSocket, client_id: str):
         return
 
     pump_task = asyncio.create_task(_pump_events(subscriber, websocket))
-    if record.container_starting:
-        record.push(
-            {"type": "status", "text": CONTAINER_STARTING_TEXT}, persistent=False
-        )
+
     try:
         while True:
             data = await websocket.receive_json()
+            if not _tab_is_current(client_id, tab_id):
+                await websocket.send_json({"type": "tab_locked"})
+                break
             record.touch()
             message_type = data.get("type")
             if message_type == "message":
+                if record.fenced.is_set():
+                    continue
                 item = _inbox_item_from_message(data)
                 if item is None:
                     continue
@@ -2369,6 +2899,11 @@ async def websocket_endpoint(websocket: WebSocket, client_id: str):
                     if not was_permission:
                         record.push({"type": "user_message", "content": content})
                     continue
+                if record.store is not None and record.store.message_already_seen(
+                    record.chat_id, item["id"]
+                ):
+                    continue
+                _maybe_auto_title(record, content)
                 was_queued = record.busy.is_set()
                 item["was_queued"] = was_queued
                 record.push(
@@ -2380,6 +2915,10 @@ async def websocket_endpoint(websocket: WebSocket, client_id: str):
                     }
                 )
                 record.enqueue_message(item)
+            elif message_type == "requeue":
+                item_id = str(data.get("id", ""))
+                if item_id:
+                    record.requeue_frozen(item_id)
             elif message_type == "send_now":
                 item_id = str(data.get("id", ""))
                 if item_id:
@@ -2424,6 +2963,7 @@ async def websocket_endpoint(websocket: WebSocket, client_id: str):
             if subscriber in record.subscribers:
                 record.subscribers.remove(subscriber)
             record.connected = bool(record.subscribers)
+        _detach_tab_connection(client_id, tab_id, connection_id)
         record.touch()
 
 
@@ -2520,6 +3060,11 @@ def main():
 
     if selfupdate.check("syna-agent", enabled=load_auto_update_enabled()):
         return
+    if not arguments.unleashed:
+        try:
+            cleanup_managed_containers()
+        except Exception:
+            logger.exception("Could not clean up stale Syna pods")
     global AUTH_TOKEN
     AUTH_TOKEN = secrets.token_urlsafe(32)
     port = _server_port()

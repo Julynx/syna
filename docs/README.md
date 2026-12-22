@@ -140,13 +140,6 @@ To use Syna safely, configure your desired Permissions in the settings dialogue.
 ## FAQ
 
 <details>
-<summary><b>When I closed Syna, my conversation disappeared. Why isn't there a chat history?</b></summary>
-
-You can click on a message to copy or download it. We believe the decision to save a message is yours to make, and hoarding should not be the default.
-
-</details>
-
-<details>
 <summary><b>What does Syna cost?</b></summary>
 
 You pay only for what you use, at the rates of the provider you choose. Syna performs elision and compaction to keep the cache hit rate high and the context under control, so you get the most out of each token.

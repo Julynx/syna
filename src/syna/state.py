@@ -249,11 +249,22 @@ def _reset_dead_client(*, strict: bool = False) -> None:
             stack.close()
 
 
-def create_container(shared_copy_sink=None) -> Container:
+def create_container(
+    shared_copy_sink=None,
+    *,
+    volumes: dict[str, str] | None = None,
+    name: str | None = None,
+    labels: dict[str, str] | None = None,
+    copy_shared: bool = True,
+) -> Container:
     """Initialize the shared Docker client if needed and run a new container.
 
     HostConfig Init runs the container's init process (tini equivalent) so
     orphaned background processes started by model commands are reaped.
+
+    ``volumes`` maps a Docker volume name to its destination path in the
+    pod, so per-chat data survives container removal without exposing
+    one chat's files to another chat's pod.
 
     Pod initialization steps (`pod_init`) run right after start and
     block until finished, so the pod is never handed over in a
@@ -261,7 +272,7 @@ def create_container(shared_copy_sink=None) -> Container:
     open. The user's shared directory (`~/.syna/shared`) is copied into
     the pod the same way; when a `shared_copy_sink` is given it receives
     the copy report, so callers with a UI can tell the user what
-    landed.
+    landed. Existing workspace volumes are never reseeded.
 
     A connection-level failure triggers one client reset and retry: a
     mid-session engine death (endpoint gone stale) self-heals through
@@ -269,12 +280,18 @@ def create_container(shared_copy_sink=None) -> Container:
     """
     if client is None:
         init_docker_client()
+    run_options: dict = {
+        "command": "sleep infinity",
+        "HostConfig": build_pod_host_config(),
+    }
+    if volumes:
+        run_options["volumes"] = volumes
+    if name:
+        run_options["name"] = name
+    if labels:
+        run_options["Labels"] = labels
     try:
-        container = client.run_container(
-            CONTAINER_IMAGE,
-            command="sleep infinity",
-            HostConfig=build_pod_host_config(),
-        )
+        container = client.run_container(CONTAINER_IMAGE, **run_options)
     except Exception as exc:
         if not _is_connection_error(exc):
             raise
@@ -285,14 +302,10 @@ def create_container(shared_copy_sink=None) -> Container:
         )
         _reset_dead_client()
         init_docker_client()
-        container = client.run_container(
-            CONTAINER_IMAGE,
-            command="sleep infinity",
-            HostConfig=build_pod_host_config(),
-        )
+        container = client.run_container(CONTAINER_IMAGE, **run_options)
     results = pod_init.run_pod_init_steps(container)
     pod_init.record_init_results(container, results)
-    shared_report = pod_init.copy_shared_dir(container)
+    shared_report = pod_init.copy_shared_dir(container) if copy_shared else None
     if shared_report is not None and shared_copy_sink is not None:
         try:
             shared_copy_sink(shared_report)
@@ -346,6 +359,51 @@ def destroy_container(container: Container) -> None:
     _forget_rewind_pod(container)
     pod_call(container.stop)
     pod_call(lambda: container.remove(force=True))
+
+
+def cleanup_managed_containers() -> int:
+    """Remove Syna-managed pods left by a previous server process.
+
+    Workspace, state, and upload volumes are deliberately left intact:
+    only stale containers are removed. Fail-open when the engine is not
+    reachable so a non-container session still starts.
+    """
+    if client is None:
+        init_docker_client()
+    try:
+        containers = client.list_containers(show_all=True)
+    except Exception:
+        get_logger().warning(
+            "Could not inspect Docker for stale Syna pods.", exc_info=True
+        )
+        return 0
+    removed = 0
+    for container in containers:
+        labels = getattr(container, "attrs", {}).get("Labels") or {}
+        if labels.get("syna.managed") != "true":
+            continue
+        try:
+            destroy_container(container)
+            removed += 1
+        except Exception:
+            get_logger().warning("Could not remove stale Syna pod.", exc_info=True)
+    return removed
+
+
+def remove_volume(name: str) -> bool:
+    """Remove one Syna-managed volume; never fail a chat deletion on it."""
+    from bollard.volume import Volume
+
+    if not name:
+        return False
+    if client is None:
+        init_docker_client()
+    try:
+        Volume(client, {"Name": name}).remove(force=True)
+        return True
+    except Exception:
+        get_logger().warning("Could not remove Docker volume %s", name, exc_info=True)
+        return False
 
 
 def reset_shared_container() -> None:

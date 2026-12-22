@@ -16,6 +16,9 @@ wheels/
 /.syna/
 syna.log*
 message-session-log*
+/sessions.sqlite3
+/sessions.sqlite3-wal
+/sessions.sqlite3-shm
 TODO.md
 investigate/
 logs/

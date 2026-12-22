@@ -10,6 +10,14 @@ const settingsBtn = document.getElementById("settings-btn");
 const bgBtn = document.getElementById("bg-btn");
 const menuBtn = document.getElementById("menu-btn");
 const headerMenu = document.getElementById("header-menu");
+const sessionTitleBtn = document.getElementById("session-title-btn");
+const sessionTitleEl = document.getElementById("session-title");
+const sessionsModal = document.getElementById("sessions-modal");
+const sessionsModalClose = document.getElementById("sessions-modal-close");
+const desktopSessionList = document.getElementById("desktop-session-list");
+const mobileSessionList = document.getElementById("mobile-session-list");
+const tabLock = document.getElementById("tab-lock");
+const tabTakeoverBtn = document.getElementById("tab-takeover-btn");
 const fileInput = document.getElementById("file-input");
 const usageChip = document.getElementById("usage-chip");
 const statusRow = document.createElement("div");
@@ -29,6 +37,13 @@ let clientId = localStorage.getItem(CLIENT_ID_KEY);
 if (!clientId) {
   clientId = crypto.randomUUID();
   localStorage.setItem(CLIENT_ID_KEY, clientId);
+}
+
+const TAB_ID_KEY = "syna-tab-id";
+let tabId = sessionStorage.getItem(TAB_ID_KEY);
+if (!tabId) {
+  tabId = crypto.randomUUID();
+  sessionStorage.setItem(TAB_ID_KEY, tabId);
 }
 
 const isServed =
@@ -78,6 +93,15 @@ let ws = null;
 let reconnectDelay = 1000;
 let busy = false;
 let replaying = true;
+let sessionList = [];
+let activeSessionId = null;
+let switchingSession = false;
+let environmentReady = false;
+let pendingSessionTarget = null;
+let editingSessionId = null;
+let tabLocked = false;
+let pendingOutbox = [];
+let seenUserMessageIds = new Set();
 
 /* Performance state: cached layout constants and tracked elements so
    per-event work stays O(1) instead of scanning a long chat. The replay
@@ -158,6 +182,8 @@ const ICONS = {
   subagent: GLYPH("account_tree"),
   schedule: GLYPH("schedule"),
   work: GLYPH("list_alt"),
+  trash: GLYPH("delete"),
+  chevron: GLYPH("expand_more"),
 };
 
 const allegro = (() => {
@@ -1331,6 +1357,7 @@ let queueDock = null;
 const QUEUE_PREVIEW_CHARS = 80;
 const QUEUE_STATE_SLOW = "slow";
 const QUEUE_STATE_FAST = "fast";
+const QUEUE_STATE_FROZEN = "frozen";
 
 function queuePreview(content) {
   const text = String(content || "")
@@ -1358,18 +1385,29 @@ function makeQueueButton(className, title, icon, onClick) {
 
 function refreshQueueAction(item) {
   const fast = item.state === QUEUE_STATE_FAST;
-  item.labelEl.textContent = fast ? "SENDING..." : "QUEUED";
-  item.pill.classList.toggle("sending", fast);
-  item.actionBtn.innerHTML = fast ? ICONS.undo : ICONS.send;
-  item.actionBtn.classList.toggle("queue-revert", fast);
-  item.actionBtn.classList.toggle("queue-send", !fast);
-  const askBlocked = !fast && Boolean(liveAsk);
-  item.actionBtn.disabled = askBlocked;
-  const title = askBlocked
-    ? "Answer Syna's question first"
+  const frozen = item.state === QUEUE_STATE_FROZEN;
+  item.labelEl.textContent = frozen
+    ? "FROZEN"
     : fast
-      ? "Revert to queued"
-      : "Send now";
+      ? "SENDING..."
+      : "QUEUED";
+  item.pill.classList.toggle("sending", fast);
+  item.pill.classList.toggle("frozen", frozen);
+  item.actionBtn.innerHTML = frozen ? ICONS.undo : fast ? ICONS.undo : ICONS.send;
+  item.actionBtn.classList.toggle("queue-revert", fast);
+  item.actionBtn.classList.toggle("queue-send", !fast && !frozen);
+  item.actionBtn.classList.toggle("queue-requeue", frozen);
+  const askBlocked = !fast && !frozen && Boolean(liveAsk);
+  item.actionBtn.disabled = askBlocked;
+  if (item.editBtn) item.editBtn.hidden = frozen;
+  if (item.cancelBtn) item.cancelBtn.hidden = frozen;
+  const title = frozen
+    ? "Requeue message"
+    : askBlocked
+      ? "Answer Syna's question first"
+      : fast
+        ? "Revert to queued"
+        : "Send now";
   item.actionBtn.title = title;
   item.actionBtn.setAttribute("aria-label", title);
 }
@@ -1386,6 +1424,8 @@ function addQueuedMessage(id, content) {
     pill: null,
     labelEl: null,
     actionBtn: null,
+    editBtn: null,
+    cancelBtn: null,
   };
   queuedMessages.push(item);
   if (!queueDock) {
@@ -1424,6 +1464,8 @@ function addQueuedMessage(id, content) {
   item.pill = pill;
   item.labelEl = label;
   item.actionBtn = actionBtn;
+  item.editBtn = editBtn;
+  item.cancelBtn = cancelBtn;
   pill.appendChild(label);
   pill.appendChild(text);
   pill.appendChild(cancelBtn);
@@ -1437,7 +1479,12 @@ function addQueuedMessage(id, content) {
 function setQueuedState(id, state) {
   const item = findQueuedMessage(id);
   if (!item) return;
-  if (state !== QUEUE_STATE_FAST && state !== QUEUE_STATE_SLOW) return;
+  if (
+    state !== QUEUE_STATE_FAST &&
+    state !== QUEUE_STATE_SLOW &&
+    state !== QUEUE_STATE_FROZEN
+  )
+    return;
   item.state = state;
   refreshQueueAction(item);
 }
@@ -1445,6 +1492,11 @@ function setQueuedState(id, state) {
 function toggleQueuedSend(id) {
   const item = findQueuedMessage(id);
   if (!item || !ws || ws.readyState !== WebSocket.OPEN) return;
+  if (item.state === QUEUE_STATE_FROZEN) {
+    Sfx.play("send");
+    ws.send(JSON.stringify({ type: "requeue", id: item.id }));
+    return;
+  }
   if (item.state === QUEUE_STATE_SLOW) {
     if (liveAsk) return;
     Sfx.play("send");
@@ -1821,12 +1873,16 @@ function render(event) {
     event.type !== "injected_notice" &&
     event.type !== "interaction_request" &&
     event.type !== "interaction_resolved" &&
+    event.type !== "queued_message_frozen" &&
+    event.type !== "preparing" &&
+    event.type !== "session_title" &&
     event.type !== "history_done"
   ) {
     resetToolRun();
   }
   switch (event.type) {
     case "user_message":
+      rememberUserMessage(event.id);
       if (event.queued) {
         addQueuedMessage(event.id, event.content);
       } else {
@@ -1839,6 +1895,12 @@ function render(event) {
       break;
     case "queued_message_removed":
       removeQueuedMessage(event.id);
+      break;
+    case "queued_message_frozen":
+      setQueuedState(event.id, QUEUE_STATE_FROZEN);
+      break;
+    case "session_title":
+      if (!replaying) applySessionTitle(event.title);
       break;
     case "rewind_state":
       rewindAvailable = !!event.available;
@@ -1862,6 +1924,10 @@ function render(event) {
       replaying = false;
       if (replayInteraction !== null) dockAsk(replayInteraction);
       replayInteraction = null;
+      flushPendingOutbox();
+      break;
+    case "tab_locked":
+      showTabLocked();
       break;
     case "tool_call":
       if (event.name === "ask_user") {
@@ -1932,8 +1998,14 @@ function render(event) {
     case "status":
       if (!event.quiet) setStatus("working", event.text);
       break;
+    case "preparing":
+      environmentReady = false;
+      setStatus("working", event.text || "Preparing execution environment, please wait...");
+      setSendState();
+      break;
     case "busy":
       busy = true;
+      environmentReady = true;
       setStatus("working", "Working...");
       setSendState();
       updateToolRunThinking();
@@ -1942,6 +2014,7 @@ function render(event) {
     case "ready":
       finishStaleToolRows();
       busy = false;
+      environmentReady = true;
       setStatus("ready", "Ready");
       setSendState();
       updateToolRunThinking();
@@ -1949,36 +2022,411 @@ function render(event) {
       break;
     case "error":
       finishStaleToolRows();
+      environmentReady = true;
       addEventRow(event.text, true);
       setStatus("error", "Error");
+      setSendState();
       updateAmbient();
       break;
   }
 }
 
+function resetChatDom() {
+  chat.innerHTML = "";
+  if (statusRow.parentNode) statusRow.remove();
+  toolRun = null;
+  replaying = true;
+  replayQueue = [];
+  replayFlushPending = false;
+  runningToolRow = null;
+  Sfx.endToolWait();
+  openFileGroup = null;
+  thinkingRow = null;
+  resetAskState();
+  clearQueuedMessages();
+  clearUsageChip();
+  rewindAvailable = false;
+  rewindIds.clear();
+  closeBackgroundModal();
+  if (window.Voice) Voice.reset();
+  busy = false;
+  environmentReady = false;
+  seenUserMessageIds = new Set();
+}
+
+function clearPendingOutbox() {
+  pendingOutbox = [];
+}
+
+function rememberUserMessage(id) {
+  if (!id) return;
+  seenUserMessageIds.add(id);
+  pendingOutbox = pendingOutbox.filter((item) => item.id !== id);
+}
+
+function flushPendingOutbox() {
+  if (!ws || ws.readyState !== WebSocket.OPEN || replaying) return;
+  for (const item of pendingOutbox) {
+    if (seenUserMessageIds.has(item.id)) continue;
+    ws.send(JSON.stringify(item));
+  }
+}
+
+function activeSession() {
+  return sessionList.find((session) => session.id === activeSessionId) || null;
+}
+
+function updateSessionTitle() {
+  const session = activeSession();
+  const title = session ? session.title : "New session";
+  if (sessionTitleEl) sessionTitleEl.textContent = title;
+  if (sessionTitleBtn) {
+    sessionTitleBtn.title = "Switch session";
+    sessionTitleBtn.setAttribute("aria-label", "Switch session: " + title);
+  }
+}
+
+function applySessionTitle(title) {
+  const clean = String(title || "").trim();
+  if (!clean) return;
+  const session = activeSession();
+  if (session) session.title = clean;
+  updateSessionTitle();
+  renderSessionList();
+}
+
+function fetchJson(url, options) {
+  return fetch(url, options).then(async (response) => {
+    if (!response.ok) {
+      let detail = "HTTP " + response.status;
+      try {
+        const body = await response.json();
+        if (body && body.detail) detail = String(body.detail);
+      } catch (err) {
+        // The status code remains the useful error when no JSON body exists.
+      }
+      throw new Error(detail);
+    }
+    return response.json();
+  });
+}
+
+function sessionsUrl(suffix) {
+  return API_BASE + "/api/sessions/" + encodeURIComponent(clientId) + suffix;
+}
+
+async function refreshSessions() {
+  const data = await fetchJson(sessionsUrl("/chats"), {
+    headers: authHeaders(),
+  });
+  sessionList = data.chats || [];
+  activeSessionId = data.active_chat_id || null;
+  if (!activeSessionId && sessionList.length) activeSessionId = sessionList[0].id;
+  updateSessionTitle();
+  renderSessionList();
+  return data;
+}
+
+function setSessionsModalOpen(open) {
+  if (!sessionsModal) return;
+  sessionsModal.hidden = !open;
+  if (open) {
+    editingSessionId = null;
+    renderSessionList();
+    if (sessionsModalClose) sessionsModalClose.focus();
+  }
+}
+
+function makeSessionRow(session) {
+  const row = document.createElement("div");
+  row.className = "session-row" + (session.active ? " active" : "");
+  row.dataset.sessionId = session.id;
+  if (editingSessionId === session.id) {
+    const input = document.createElement("input");
+    input.className = "session-row-rename";
+    input.type = "text";
+    input.maxLength = 120;
+    input.value = session.title;
+    input.setAttribute("aria-label", "Session name");
+    const save = () => commitSessionRename(session.id, input.value);
+    input.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        save();
+      } else if (event.key === "Escape") {
+        event.preventDefault();
+        editingSessionId = null;
+        renderSessionList();
+      }
+    });
+    const saveBtn = document.createElement("button");
+    saveBtn.type = "button";
+    saveBtn.className = "session-row-action";
+    saveBtn.title = "Save name";
+    saveBtn.setAttribute("aria-label", "Save name");
+    saveBtn.innerHTML = ICONS.check;
+    saveBtn.addEventListener("click", save);
+    const cancelBtn = document.createElement("button");
+    cancelBtn.type = "button";
+    cancelBtn.className = "session-row-action";
+    cancelBtn.title = "Cancel rename";
+    cancelBtn.setAttribute("aria-label", "Cancel rename");
+    cancelBtn.innerHTML = ICONS.close;
+    cancelBtn.addEventListener("click", () => {
+      editingSessionId = null;
+      renderSessionList();
+    });
+    row.append(input, saveBtn, cancelBtn);
+    row._renameInput = input;
+    return row;
+  }
+  const main = document.createElement("button");
+  main.type = "button";
+  main.className = "session-row-main";
+  main.title = "Open session";
+  const title = document.createElement("span");
+  title.className = "session-row-title";
+  title.textContent = session.title;
+  main.appendChild(title);
+  if (session.active) {
+    const check = document.createElement("span");
+    check.className = "session-row-check";
+    check.setAttribute("aria-label", "Current session");
+    check.textContent = "✓";
+    main.appendChild(check);
+  }
+  main.addEventListener("click", () => {
+    if (session.active) {
+      setSessionsModalOpen(false);
+      setMenuOpen(false);
+    } else {
+      switchSession(session.id);
+    }
+  });
+  const actions = document.createElement("div");
+  actions.className = "session-row-actions";
+  const rename = document.createElement("button");
+  rename.type = "button";
+  rename.className = "session-row-action";
+  rename.title = "Rename session";
+  rename.setAttribute("aria-label", "Rename " + session.title);
+  rename.innerHTML = ICONS.pencil;
+  rename.addEventListener("click", (event) => {
+    event.stopPropagation();
+    editingSessionId = session.id;
+    renderSessionList();
+  });
+  const remove = document.createElement("button");
+  remove.type = "button";
+  remove.className = "session-row-action";
+  remove.title = "Delete session";
+  remove.setAttribute("aria-label", "Delete " + session.title);
+  remove.innerHTML = ICONS.trash;
+  remove.addEventListener("click", (event) => {
+    event.stopPropagation();
+    deleteSession(session.id);
+  });
+  actions.append(rename, remove);
+  row.append(main, actions);
+  return row;
+}
+
+function renderSessionList() {
+  const lists = [desktopSessionList, mobileSessionList];
+  for (const list of lists) {
+    if (!list) continue;
+    list.replaceChildren();
+    if (!sessionList.length) {
+      const empty = document.createElement("div");
+      empty.className = "session-empty";
+      empty.textContent = "No sessions yet.";
+      list.appendChild(empty);
+      continue;
+    }
+    for (const session of sessionList) list.appendChild(makeSessionRow(session));
+  }
+  for (const list of lists) {
+    if (!list) continue;
+    const input = list.querySelector(".session-row-rename");
+    if (input) {
+      requestAnimationFrame(() => {
+        input.focus();
+        input.select();
+      });
+      break;
+    }
+  }
+}
+
+async function commitSessionRename(sessionId, rawTitle) {
+  const title = String(rawTitle || "").trim();
+  if (!title) return;
+  try {
+    const data = await fetchJson(sessionsUrl("/chats/" + encodeURIComponent(sessionId)), {
+      method: "PATCH",
+      headers: authHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({ title }),
+    });
+    const session = sessionList.find((item) => item.id === sessionId);
+    if (session) session.title = data.chat.title;
+    editingSessionId = null;
+    updateSessionTitle();
+    renderSessionList();
+    if (activeSessionId === sessionId) applySessionTitle(data.chat.title);
+  } catch (err) {
+    addEventRow("Could not rename the session: " + err.message, true);
+  }
+}
+
+function disconnectSocket() {
+  if (!ws) return;
+  ws.onclose = null;
+  ws.onmessage = null;
+  ws.onerror = null;
+  ws.close();
+  ws = null;
+}
+
+function restoreSessionSnapshot(snapshot) {
+  resetChatDom();
+  activeSessionId = snapshot.chat.id;
+  if (snapshot.chat.title) {
+    const session = activeSession();
+    if (session) session.title = snapshot.chat.title;
+  }
+  updateSessionTitle();
+  replaying = true;
+  for (const event of snapshot.history || []) render(event);
+  replaying = false;
+  replayInteraction = null;
+  const seen = new Set(queuedMessages.map((item) => item.id));
+  for (const frozen of snapshot.frozen || []) {
+    if (!seen.has(frozen.id)) {
+      addQueuedMessage(frozen.id, frozen.content);
+      setQueuedState(frozen.id, QUEUE_STATE_FROZEN);
+    }
+  }
+  render({ type: "history_done" });
+  setStatus("working", "Preparing execution environment, please wait...");
+  setSendState();
+}
+
+function scheduleSwitchToPending() {
+  const target = pendingSessionTarget;
+  pendingSessionTarget = null;
+  if (target && target !== activeSessionId) switchSession(target);
+}
+
+async function switchSession(chatId) {
+  if (!chatId) return;
+  if (switchingSession) {
+    pendingSessionTarget = chatId;
+    setSessionsModalOpen(false);
+    setMenuOpen(false);
+    return;
+  }
+  if (chatId === activeSessionId) {
+    setSessionsModalOpen(false);
+    setMenuOpen(false);
+    return;
+  }
+  const target = sessionList.find((item) => item.id === chatId);
+  if (!target) return;
+  switchingSession = true;
+  editingSessionId = null;
+  clearPendingOutbox();
+  setSessionsModalOpen(false);
+  setMenuOpen(false);
+  activeSessionId = chatId;
+  for (const item of sessionList) item.active = item.id === chatId;
+  updateSessionTitle();
+  renderSessionList();
+  disconnectSocket();
+  resetChatDom();
+  setStatus("working", "Preparing execution environment, please wait...");
+  setSendState();
+  if (newchatBtn) newchatBtn.disabled = true;
+  try {
+    const activation = fetchJson(
+      sessionsUrl("/chats/" + encodeURIComponent(chatId) + "/activate"),
+      { method: "POST", headers: authHeaders() },
+    );
+    const snapshot = await fetchJson(
+      sessionsUrl("/chats/" + encodeURIComponent(chatId)),
+      { headers: authHeaders() },
+    );
+    restoreSessionSnapshot(snapshot);
+    await activation;
+    await refreshSessions();
+    switchingSession = false;
+    if (newchatBtn) newchatBtn.disabled = false;
+    connect();
+    scheduleSwitchToPending();
+  } catch (err) {
+    switchingSession = false;
+    if (newchatBtn) newchatBtn.disabled = false;
+    setStatus("error", "Error");
+    addEventRow("Could not open the session: " + err.message, true);
+    setSendState();
+    connect();
+  }
+}
+
+async function deleteSession(sessionId) {
+  const target = sessionList.find((item) => item.id === sessionId);
+  if (!target) return;
+  if (
+    !window.confirm(
+      'Delete "' + target.title + '"? Its history, workspace, uploads, and checkpoints will be removed.',
+    )
+  )
+    return;
+  const wasActive = activeSessionId === sessionId;
+  try {
+    await fetchJson(sessionsUrl("/chats/" + encodeURIComponent(sessionId)), {
+      method: "DELETE",
+      headers: authHeaders(),
+    });
+    editingSessionId = null;
+    setSessionsModalOpen(false);
+    setMenuOpen(false);
+    if (wasActive) {
+      switchingSession = true;
+      clearPendingOutbox();
+      disconnectSocket();
+      resetChatDom();
+      setStatus("working", "Preparing execution environment, please wait...");
+      setSendState();
+    }
+    await refreshSessions();
+    if (wasActive) {
+      const next = sessionList.find((item) => item.id === activeSessionId);
+      if (next) {
+        activeSessionId = next.id;
+        applySessionTitle(next.title);
+      }
+      switchingSession = false;
+      connect();
+    }
+  } catch (err) {
+    addEventRow("Could not delete the session: " + err.message, true);
+  }
+}
+
 function connect() {
-  ws = new WebSocket(withToken(WS_BASE + "/ws/" + clientId));
+  if (tabLocked) return;
+  const url =
+    WS_BASE + "/ws/" + clientId + "?tab=" + encodeURIComponent(tabId);
+  ws = new WebSocket(withToken(url));
 
   ws.onopen = () => {
     reconnectDelay = 1000;
     banner.classList.remove("visible");
-    chat.innerHTML = "";
-    toolRun = null;
-    replaying = true;
-    replayQueue = [];
-    replayFlushPending = false;
-    runningToolRow = null;
-    Sfx.endToolWait();
-    openFileGroup = null;
-    thinkingRow = null;
-    resetAskState();
-    clearQueuedMessages();
-    rewindAvailable = false;
-    rewindIds.clear();
-    closeBackgroundModal();
-    if (window.Voice) Voice.reset();
-    setStatus("ready", "Ready");
+    resetChatDom();
+    setStatus("working", "Preparing execution environment, please wait...");
+    setSendState();
     updateAmbient();
+    refreshSessions().catch(() => {});
     refreshBackgroundList();
   };
 
@@ -1997,7 +2445,9 @@ function connect() {
   };
 
   ws.onclose = () => {
+    if (tabLocked) return;
     busy = false;
+    environmentReady = false;
     resetAskState();
     clearQueuedMessages();
     clearUsageChip();
@@ -2016,6 +2466,7 @@ function connect() {
    reconnecting can never succeed, so reload to pick up the fresh token. */
 function scheduleReconnect() {
   setTimeout(async () => {
+    if (tabLocked) return;
     try {
       const probe = await fetch(withToken(API_BASE + "/api/settings"), {
         headers: authHeaders(),
@@ -2049,18 +2500,30 @@ async function waitForRestartThenReload() {
 }
 
 function setSendState() {
-  const mode = busy && !pendingAnswer ? "stop" : "send";
+  const mode =
+    switchingSession ? "send" : busy && !pendingAnswer ? "stop" : "send";
   if (sendBtn.dataset.mode !== mode) {
     sendBtn.dataset.mode = mode;
     sendBtn.classList.remove("pop");
     void sendBtn.offsetWidth;
     sendBtn.classList.add("pop");
-    sendBtn.innerHTML = busy && !pendingAnswer ? ICONS.stop : ICONS.send;
-    sendBtn.title = busy && !pendingAnswer ? "Stop" : "Send";
+    sendBtn.innerHTML =
+      !switchingSession && busy && !pendingAnswer ? ICONS.stop : ICONS.send;
+    sendBtn.title =
+      switchingSession
+        ? "Preparing session"
+        : busy && !pendingAnswer
+          ? "Stop"
+          : "Send";
   }
   document.querySelector(".composer").classList.toggle("busy", busy);
-  allegroBtn.disabled = busy;
-  sendBtn.disabled = busy && !pendingAnswer ? false : !input.value.trim();
+  allegroBtn.disabled = busy || switchingSession || !environmentReady;
+  newchatBtn.disabled = switchingSession;
+  sendBtn.disabled = switchingSession || !environmentReady
+    ? true
+    : busy && !pendingAnswer
+      ? false
+      : !input.value.trim();
 }
 
 /* Web slash commands. `local` runs entirely in the browser (nothing is
@@ -2124,19 +2587,31 @@ function addHelpMessage() {
 
 function sendMessage() {
   const content = input.value.trim();
-  if (!content || !ws || ws.readyState !== WebSocket.OPEN) return;
+  if (
+    switchingSession ||
+    !environmentReady ||
+    !content ||
+    !ws ||
+    ws.readyState !== WebSocket.OPEN
+  )
+    return;
   if (content.startsWith("/")) {
     sendSlashCommand(content);
     return;
   }
-  ws.send(
-    JSON.stringify({
-      type: "message",
-      id: crypto.randomUUID(),
-      content: content,
-      allegro: allegro.on,
-    }),
-  );
+  const item = {
+    type: "message",
+    id: crypto.randomUUID(),
+    content: content,
+    allegro: allegro.on,
+  };
+  pendingOutbox.push(item);
+  try {
+    ws.send(JSON.stringify(item));
+  } catch (err) {
+    pendingOutbox = pendingOutbox.filter((entry) => entry.id !== item.id);
+    return;
+  }
   Sfx.play("send");
   input.value = "";
   fitInput();
@@ -2154,53 +2629,40 @@ function sendStop() {
 let newChatBusy = false;
 
 async function newChat() {
-  if (newChatBusy) return;
+  if (newChatBusy || switchingSession) return;
   newChatBusy = true;
-  newchatBtn.disabled = true;
+  switchingSession = true;
   Sfx.play("click");
-  setStatus("working", "Cleaning up, please wait...");
-  addEventRow(
-    UNLEASHED
-      ? "Starting a fresh session, please wait..."
-      : "Cleaning up the pod, please wait..."
-  );
+  setSessionsModalOpen(false);
+  setMenuOpen(false);
+  editingSessionId = null;
+  clearPendingOutbox();
+  if (bgBtn) bgBtn.hidden = true;
+  activeSessionId = null;
+  for (const item of sessionList) item.active = false;
+  updateSessionTitle();
+  disconnectSocket();
+  resetChatDom();
+  setStatus("working", "Preparing execution environment, please wait...");
+  setSendState();
   try {
-    if (busy && ws && ws.readyState === WebSocket.OPEN) {
-      ws.send(JSON.stringify({ type: "stop" }));
-      if (window.Voice) Voice.stop();
-    }
-    const response = await fetch(API_BASE + "/api/new-chat/" + clientId, {
+    const data = await fetchJson(sessionsUrl("/chats"), {
       method: "POST",
-      headers: authHeaders(),
+      headers: authHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({ command_id: crypto.randomUUID() }),
     });
-    if (!response.ok) throw new Error("HTTP " + response.status);
-    if (bgBtn) bgBtn.hidden = true;
-    if (ws) {
-      ws.onclose = null;
-      ws.close();
-      ws = null;
-    }
-    chat.innerHTML = "";
-    toolRun = null;
-    replayQueue = [];
-    runningToolRow = null;
-    clearUsageChip();
-    Sfx.endToolWait();
-    openFileGroup = null;
-    thinkingRow = null;
-    resetAskState();
-    clearQueuedMessages();
-    busy = false;
-    setSendState();
-    addEventRow("Starting a fresh session...");
-    input.focus();
+    activeSessionId = data.active_chat_id || data.chat.id;
+    await refreshSessions();
+    switchingSession = false;
+    newChatBusy = false;
     connect();
   } catch (err) {
-    addEventRow("Could not start a new chat: " + err.message, true);
-    setStatus("ready", "Ready");
-  } finally {
+    switchingSession = false;
     newChatBusy = false;
-    newchatBtn.disabled = false;
+    setStatus("error", "Error");
+    addEventRow("Could not start a new session: " + err.message, true);
+    setSendState();
+    connect();
   }
 }
 
@@ -3487,7 +3949,12 @@ if (menuBtn && headerMenu) {
     setMenuOpen(!headerMenu.classList.contains("open"));
   });
   headerMenu.addEventListener("click", (event) => {
-    if (event.target.closest("button")) setMenuOpen(false);
+    if (
+      event.target.closest("button") &&
+      !event.target.closest(".menu-sessions")
+    ) {
+      setMenuOpen(false);
+    }
   });
   document.addEventListener("click", (event) => {
     if (!headerMenu.classList.contains("open")) return;
@@ -3500,6 +3967,28 @@ if (menuBtn && headerMenu) {
     if (event.key === "Escape") setMenuOpen(false);
   });
 }
+if (sessionsModalClose) sessionsModalClose.innerHTML = ICONS.close;
+if (sessionTitleBtn) {
+  sessionTitleBtn.addEventListener("click", () => {
+    if (window.matchMedia("(max-width: 640px)").matches) return;
+    setSessionsModalOpen(true);
+  });
+}
+if (sessionsModalClose) {
+  sessionsModalClose.addEventListener("click", () => setSessionsModalOpen(false));
+}
+if (sessionsModal) {
+  sessionsModal.addEventListener("click", (event) => {
+    if (event.target.closest("[data-sessions-close]")) {
+      setSessionsModalOpen(false);
+    }
+  });
+}
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && sessionsModal && !sessionsModal.hidden) {
+    setSessionsModalOpen(false);
+  }
+});
 startBgListPolling();
 setSendState();
 input.focus();
@@ -3572,4 +4061,63 @@ input.addEventListener("paste", (event) => {
   uploadFiles(event.clipboardData.files);
 });
 
-connect();
+function showTabLocked() {
+  tabLocked = true;
+  switchingSession = false;
+  clearPendingOutbox();
+  if (ws) {
+    ws.onclose = null;
+    ws.onmessage = null;
+    ws.onerror = null;
+    ws.close();
+    ws = null;
+  }
+  if (tabLock) tabLock.hidden = false;
+  setSendState();
+}
+
+async function requestTabLease(path) {
+  return fetchJson(sessionsUrl("/tab/" + path), {
+    method: "POST",
+    headers: authHeaders({ "Content-Type": "application/json" }),
+    body: JSON.stringify({ tab_id: tabId }),
+  });
+}
+
+async function initSessions() {
+  try {
+    const lease = await requestTabLease("acquire");
+    if (!lease.active) {
+      showTabLocked();
+      return;
+    }
+    tabLocked = false;
+    if (tabLock) tabLock.hidden = true;
+  } catch (err) {
+    console.warn("Could not acquire the tab lease", err);
+  }
+  try {
+    await refreshSessions();
+  } catch (err) {
+    console.warn("Could not load sessions", err);
+  }
+  connect();
+}
+
+if (tabTakeoverBtn) {
+  tabTakeoverBtn.addEventListener("click", async () => {
+    tabTakeoverBtn.disabled = true;
+    try {
+      await requestTabLease("takeover");
+      tabLocked = false;
+      if (tabLock) tabLock.hidden = true;
+      await initSessions();
+    } catch (err) {
+      console.warn("Could not take over the tab lease", err);
+    } finally {
+      tabTakeoverBtn.disabled = false;
+    }
+  });
+}
+
+initSessions();

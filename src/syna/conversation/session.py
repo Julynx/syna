@@ -1003,6 +1003,7 @@ class AgentSession:
         self.dump_path = get_session_dump_path(session_id)
         self._cancel_event = threading.Event()
         self._cancel_reason = "user interrupt"
+        self._switch_stop = threading.Event()
         self._injection_lock = threading.Lock()
         self._pending_injections: list[dict] = []
         self._tool_call_seq = 0
@@ -1082,6 +1083,113 @@ class AgentSession:
     def clear_cancel(self):
         """Forget any pending cancellation request."""
         self._cancel_event.clear()
+
+    def request_switch_stop(self):
+        """Stop at the next safe boundary for a chat switch.
+
+        Unlike ``cancel``, this does not interrupt the tool that is
+        already executing.  The loop checks the flag before starting a
+        model request and again after a model reply, before any tool
+        call from that reply can run.
+        """
+        self._switch_stop.set()
+
+    def clear_switch_stop(self):
+        """Clear a pending chat-switch stop."""
+        self._switch_stop.clear()
+
+    def append_reset_notice(self):
+        """Tell the model that its container environment was replaced.
+
+        A fresh pod has system packages and processes only from the base
+        image. The workspace, uploads, and checkpoints persist in their
+        per-chat volumes. The notice is persisted as part of the model
+        transcript and is never emitted as a user-facing chat event.
+        """
+        message = {
+            "role": "user",
+            "content": wrap_channel(
+                "HARNESS_NOTICE",
+                harness_notice(
+                    "The container environment for this chat was reset since"
+                    " the previous turn. Files in /workspace and chat uploads"
+                    " are preserved. Installed system packages, running"
+                    " processes, background jobs, environment changes outside"
+                    " the workspace, and temporarily installed tools are gone."
+                    " Reinstall or restart anything needed outside /workspace"
+                    " before relying on it. Do not assume a previously"
+                    " installed package or running process still exists."
+                ),
+            ),
+        }
+        self.messages.append(message)
+        get_logger().info(str(message))
+
+    def _finish_switch_stop(self):
+        """Close an interrupted turn without emitting a chat warning."""
+        message = {
+            "role": "user",
+            "content": wrap_channel(
+                "HARNESS_NOTICE",
+                harness_notice(
+                    "The user switched away from this chat. This turn was"
+                    " stopped at the next tool boundary. Do not continue it"
+                    " automatically; wait for the user's next message."
+                ),
+            ),
+        }
+        self.messages.append(message)
+        self._pending_failed_messages.clear()
+        get_logger().info(str(message))
+
+    def export_state(self) -> dict:
+        """Return a JSON-serializable transcript and rewind state.
+
+        Rewind points refer to the exact message object in ``messages``.
+        Identity cannot survive JSON, so each point stores that message's
+        index and is relinked to the live object on import.
+        """
+        rewind_points = []
+        for key, point in self.rewind_points.items():
+            stored = {name: value for name, value in point.items() if name != "message"}
+            stored["key"] = key
+            message = point.get("message")
+            stored["message_index"] = next(
+                (index for index, item in enumerate(self.messages) if item is message),
+                None,
+            )
+            rewind_points.append(stored)
+        return {
+            "messages": self.messages,
+            "rewind_points": rewind_points,
+            "user_message_seq": self._user_message_seq,
+        }
+
+    def import_state(self, state: dict) -> bool:
+        """Restore a previously exported transcript and rewind metadata."""
+        messages = state.get("messages")
+        if not isinstance(messages, list) or not messages:
+            return False
+        self.messages = messages
+        self._user_message_seq = int(state.get("user_message_seq") or 0)
+        self.rewind_points = {}
+        for stored in state.get("rewind_points") or []:
+            key = stored.get("key")
+            if not key or not isinstance(stored, dict):
+                continue
+            point = {
+                name: value
+                for name, value in stored.items()
+                if name not in {"key", "message_index"}
+            }
+            index = stored.get("message_index")
+            if isinstance(index, int) and 0 <= index < len(messages):
+                point["message"] = messages[index]
+            else:
+                point["message"] = None
+                point["compacted"] = True
+            self.rewind_points[str(key)] = point
+        return True
 
     def queue_injection(self, item: dict):
         """Hold a queued message for delivery at the turn's next opening.
@@ -1769,6 +1877,9 @@ class AgentSession:
         repeated_thinks: dict[str, int] = {}
         while True:
             try:
+                if self._switch_stop.is_set():
+                    self._finish_switch_stop()
+                    return
                 self._check_cancelled()
                 steps_used += 1
                 remaining_steps = self.max_steps_per_turn - steps_used
@@ -1853,6 +1964,12 @@ class AgentSession:
                         continue
                 logger.exception("Model request failed")
                 self._emit({"type": "error", "text": f"Model request failed: {exc}"})
+                return
+
+            if self._switch_stop.is_set():
+                if self.messages and self.messages[-1] is response_msg:
+                    self.messages.pop()
+                self._finish_switch_stop()
                 return
 
             tool_calls = response_msg.get("tool_calls")
