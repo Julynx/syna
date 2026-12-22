@@ -26,9 +26,7 @@ def test_privacy_faq_uses_provider_choice_and_female_pronouns():
     readme = (ROOT / "docs" / "README.md").read_text(encoding="utf-8")
     website = (ROOT / "website" / "index.html").read_text(encoding="utf-8")
     setup_copy = (ROOT / "webui" / "js" / "setup.js").read_text(encoding="utf-8")
-    technical = (ROOT / "docs" / "technical_description.md").read_text(
-        encoding="utf-8"
-    )
+    technical = (ROOT / "docs" / "technical_description.md").read_text(encoding="utf-8")
     for text in (readme, website):
         assert "provider you choose" in text
         assert "run her locally through Ollama" in text
