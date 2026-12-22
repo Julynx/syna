@@ -406,7 +406,7 @@
 .tool-row {
   position: relative;
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
   gap: 0 9px;
   font-size: 13px;
@@ -535,7 +535,9 @@
   min-width: 0;
   font-family: var(--mono);
   font-size: 12px;
-  overflow-wrap: anywhere;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .tool-text::after {
   content: " ...";
