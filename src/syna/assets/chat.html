@@ -190,50 +190,21 @@ body {
 }
 
 </style> <style>
-@property --c3 {
-  syntax: "<color>";
-  inherits: true;
-  initial-value: #ffbf9f;
-}
-@property --bgA {
-  syntax: "<color>";
-  inherits: true;
-  initial-value: #b9a8ff;
-}
-@property --bgB {
-  syntax: "<color>";
-  inherits: true;
-  initial-value: #9ccfff;
-}
-
-body {
+.ambient {
   --glow: 99 102 241;
   --tp: 17%;
-  transition:
-    --bgA 2.4s ease,
-    --bgB 2.4s ease,
-    --c3 2.4s ease;
-}
-body[data-ambient="thinking"] {
-  --glow: 255 168 96;
-  --bgA: #ffa860;
-  --bgB: #ffcf7a;
-  --c3: #ff8a7a;
-}
-body[data-ambient="tool"] {
-  --glow: 91 155 255;
-  --bgA: #5b9bff;
-  --bgB: #7fd0ff;
-  --c3: #7a7cff;
-}
-
-.ambient {
   position: fixed;
   inset: 0;
   z-index: 0;
   overflow: hidden;
   pointer-events: none;
   opacity: 0.9;
+}
+.ambient-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
   background:
     radial-gradient(
       95% 75% at 12% 8%,
@@ -256,6 +227,28 @@ body[data-ambient="tool"] {
       var(--bg) 55%,
       color-mix(in srgb, var(--bgB) 8%, var(--bg))
     );
+}
+.ambient-layer[data-state="idle"] {
+  --bgA: #b9a8ff;
+  --bgB: #9ccfff;
+  --c3: #ffbf9f;
+  opacity: 1;
+}
+.ambient-layer[data-state="thinking"] {
+  --bgA: #ffa860;
+  --bgB: #ffcf7a;
+  --c3: #ff8a7a;
+}
+.ambient-layer[data-state="tool"] {
+  --bgA: #5b9bff;
+  --bgB: #7fd0ff;
+  --c3: #7a7cff;
+}
+.ambient[data-ambient="thinking"] {
+  --glow: 255 168 96;
+}
+.ambient[data-ambient="tool"] {
+  --glow: 91 155 255;
 }
 
 .field {
@@ -992,6 +985,11 @@ body.dragging #drop-overlay {
   content-visibility: visible;
   transition-property: opacity, filter;
 }
+@media (pointer: coarse) {
+  #chat > .entering {
+    transition: none !important;
+  }
+}
 
 /* History replay inserts the whole transcript at once. Suppress entrance
    transitions and keyframes for those rows so long chats do not animate
@@ -1406,14 +1404,12 @@ body.dragging #drop-overlay {
   color: var(--danger);
   background-color: color-mix(in srgb, var(--surface), var(--danger) 12%);
 }
-.tool-row::before,
-.tool-row::after {
+.tool-row::before {
   content: "";
   position: absolute;
   border-radius: inherit;
   pointer-events: none;
   opacity: 0;
-  transition: opacity 1s ease;
 }
 .tool-row::before {
   inset: -1px;
@@ -1421,54 +1417,74 @@ body.dragging #drop-overlay {
   border: 1px solid transparent;
   background: linear-gradient(135deg, var(--warn-tint), transparent 70%);
 }
-.tool-row::after {
+.tool-sheen {
+  position: absolute;
   inset: 0;
-  background: linear-gradient(
-      100deg,
-      transparent 30%,
-      rgba(255, 255, 255, 0.3) 50%,
-      transparent 70%
-    )
-    130% 0 / 220% 100% no-repeat;
-  mix-blend-mode: soft-light;
+  border-radius: inherit;
+  pointer-events: none;
+  overflow: hidden;
+  opacity: 0;
 }
-.tool-row.running::before,
-.tool-row.running::after {
-  opacity: 1;
-  transition-duration: 0.9s;
+.tool-sheen::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 220%;
+  height: 100%;
+  background: linear-gradient(
+    100deg,
+    transparent 30%,
+    rgba(255, 255, 255, 0.1) 50%,
+    transparent 70%
+  );
+  transform: translateX(-70.9%);
 }
 .tool-row.running::before,
 .tool-row.settling::before {
+  border-color: var(--warn);
+  box-shadow:
+    0 0 0 4px var(--warn-tint),
+    0 0 22px 2px var(--warn-tint);
+  background: linear-gradient(135deg, var(--warn-tint), transparent 70%);
+}
+.tool-row.running::before {
+  opacity: 1;
   animation: ring-breathe 3s ease-in-out infinite;
 }
-.tool-row.running::after,
-.tool-row.settling::after {
+.tool-row.running .tool-sheen {
+  opacity: 1;
+}
+.tool-row.running .tool-sheen::before {
   animation: sheen 2.6s linear infinite;
+  will-change: transform;
 }
 @starting-style {
   .tool-row.running::before,
-  .tool-row.running::after {
+  .tool-row.running .tool-sheen {
     opacity: 0;
   }
 }
 @keyframes ring-breathe {
   0%,
   100% {
-    border-color: color-mix(in srgb, var(--warn) 14%, transparent);
-    box-shadow:
-      0 0 0 0 transparent,
-      0 0 0 0 transparent;
+    opacity: 0.25;
   }
   50% {
-    border-color: var(--warn);
-    box-shadow:
-      0 0 0 4px var(--warn-tint),
-      0 0 22px 2px var(--warn-tint);
+    opacity: 1;
+  }
+}
+@keyframes fade-out {
+  to {
+    opacity: 0;
   }
 }
 @keyframes sheen {
+  from {
+    transform: translateX(-70.9%);
+  }
   to {
-    background-position: -30% 0;
+    transform: translateX(16.36%);
   }
 }
 
@@ -1514,9 +1530,6 @@ body.dragging #drop-overlay {
 .tool-row.running .tool-text::after {
   animation: dots-pulse 1.8s ease-in-out infinite;
 }
-.tool-row.settling:not(.running) .tool-text::after {
-  animation: dots-out 0.7s ease forwards;
-}
 @keyframes dots-pulse {
   0%,
   100% {
@@ -1535,22 +1548,36 @@ body.dragging #drop-overlay {
   }
 }
 
-.tool-row.just-done {
-  animation: done-flash 1.3s var(--ease);
+.tool-flash {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+}
+.tool-flash::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  opacity: 0;
+  box-shadow:
+    0 0 0 4px rgba(34, 197, 94, 0.45),
+    0 0 14px 2px rgba(34, 197, 94, 0.2);
+}
+.tool-row.just-done .tool-flash::before {
+  animation: done-flash 0.8s var(--ease);
 }
 .tool-row.just-done .tool-icon {
-  animation: icon-pop 0.6s cubic-bezier(0.34, 1.56, 0.64, 1);
+  animation: icon-pop 0.5s cubic-bezier(0.34, 1.56, 0.64, 1);
 }
 @keyframes done-flash {
   0% {
-    box-shadow:
-      0 0 0 0 rgba(34, 197, 94, 0.45),
-      var(--glass-shadow-soft);
+    opacity: 1;
+    transform: scale(0.98);
   }
   100% {
-    box-shadow:
-      0 0 0 12px rgba(34, 197, 94, 0),
-      var(--glass-shadow-soft);
+    opacity: 0;
+    transform: scale(1.04);
   }
 }
 
@@ -1610,6 +1637,7 @@ body.dragging #drop-overlay {
   margin-top: -10px;
   overflow: hidden;
   visibility: hidden;
+  content-visibility: hidden;
 }
 
 .file-chip {
@@ -1897,14 +1925,15 @@ body.dragging #drop-overlay {
   .jump-dots i,
   .tool-row.running,
   .tool-row::before,
-  .tool-row::after,
   .tool-row.running .tool-text::after,
   .tool-text::after,
-  .tool-row.just-done {
+  .tool-row.just-done,
+  .tool-row.just-done .tool-flash::before,
+  .tool-row.running .tool-sheen::before,
+  .tool-row.settling .tool-sheen::before {
     animation: none !important;
   }
   .tool-row::before,
-  .tool-row::after,
   .tool-text::after {
     transition: none !important;
   }
@@ -1917,6 +1946,23 @@ body.dragging #drop-overlay {
   .inline-status,
   #banner {
     transition: none !important;
+  }
+}
+
+@media (pointer: coarse) {
+  .tool-row.running::before {
+    animation: none;
+  }
+  .tool-row.running .tool-sheen {
+    display: none;
+  }
+  .tool-row.running .tool-text::after {
+    animation: none;
+    opacity: 0.7;
+  }
+  .tool-row.just-done .tool-flash::before,
+  .tool-row.just-done .tool-icon {
+    animation: none;
   }
 }
 
@@ -2270,6 +2316,7 @@ footer {
 }
 
 .composer {
+  --glow: 99 102 241;
   max-width: 880px;
   margin: 0 auto;
   display: flex;
@@ -2295,39 +2342,54 @@ footer {
     var(--glass-shadow);
 }
 
-@property --ang {
-  syntax: "<angle>";
-  initial-value: 0deg;
-  inherits: false;
+.composer[data-ambient="thinking"] {
+  --glow: 255 168 96;
 }
-.composer::before {
-  content: "";
+.composer[data-ambient="tool"] {
+  --glow: 91 155 255;
+}
+.composer-ring {
   position: absolute;
   inset: -1px;
   border-radius: inherit;
   padding: 1.5px;
   pointer-events: none;
+  overflow: hidden;
   opacity: 0;
   transition: opacity 0.6s ease;
-  background: conic-gradient(
-    from var(--ang),
-    transparent 0 60%,
-    rgb(var(--glow) / 0.95) 82%,
-    transparent 100%
-  );
   -webkit-mask:
     linear-gradient(#000 0 0) content-box,
     linear-gradient(#000 0 0);
   -webkit-mask-composite: xor;
   mask-composite: exclude;
-  animation: ang-spin 3.2s linear infinite;
 }
-.composer.busy::before {
+.composer-ring::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 150%;
+  aspect-ratio: 1;
+  background: conic-gradient(
+    transparent 0 60%,
+    rgb(var(--glow) / 0.95) 82%,
+    transparent 100%
+  );
+  animation: ring-spin 3.2s linear infinite;
+  animation-play-state: paused;
+}
+.composer.busy .composer-ring {
   opacity: 1;
 }
-@keyframes ang-spin {
+.composer.busy .composer-ring::before {
+  animation-play-state: running;
+}
+@keyframes ring-spin {
+  from {
+    transform: translate(-50%, -50%) rotate(0deg);
+  }
   to {
-    --ang: 360deg;
+    transform: translate(-50%, -50%) rotate(360deg);
   }
 }
 
@@ -2850,7 +2912,7 @@ footer {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .composer::before,
+  .composer-ring::before,
   #send-btn.pop .material-symbols-outlined,
   #allegro-btn.pop .material-symbols-outlined {
     animation: none !important;
@@ -3051,6 +3113,21 @@ footer {
   }
 }
 
+@media (pointer: coarse) {
+  .glass,
+  .bubble,
+  header,
+  .composer,
+  #banner,
+  .sessions-modal-backdrop,
+  .settings-modal-backdrop,
+  .rewind-modal-backdrop,
+  .bg-modal-backdrop {
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+}
+
 </style> <style>
 #voice-btn {
   width: 34px;
@@ -3124,6 +3201,9 @@ body.voice-off #mic-btn {
   </head>
   <body data-ambient="idle">
     <div class="ambient" aria-hidden="true">
+      <div class="ambient-layer" data-state="idle"></div>
+      <div class="ambient-layer" data-state="thinking"></div>
+      <div class="ambient-layer" data-state="tool"></div>
       <div class="field"></div>
       <div class="grain"></div>
     </div>
@@ -3253,6 +3333,7 @@ body.voice-off #mic-btn {
 
     <footer>
       <div class="composer">
+        <div class="composer-ring" aria-hidden="true"></div>
         <button
           id="attach-btn"
           class="icon-btn"
@@ -3293,6 +3374,8 @@ body.voice-off #mic-btn {
 "use strict";
 
 let ambientState = "";
+const ambientRoot = document.querySelector(".ambient");
+const composerRoot = document.querySelector(".composer");
 function updateAmbient() {
   const narrating = window.Voice ? Voice.speaking : false;
   const toolActive = runningToolRow !== null;
@@ -3306,6 +3389,8 @@ function updateAmbient() {
   if (next === ambientState) return;
   ambientState = next;
   document.body.setAttribute("data-ambient", next);
+  if (ambientRoot) ambientRoot.setAttribute("data-ambient", next);
+  if (composerRoot) composerRoot.setAttribute("data-ambient", next);
 }
 
 (function () {
@@ -3319,6 +3404,8 @@ function updateAmbient() {
   const TAU = Math.PI * 2,
     N = 180,
     L = 22;
+  const FRAME_INTERVAL_IDLE_MS = 1000 / 8;
+  const FRAME_INTERVAL_ACTIVE_MS = 1000 / 8;
   const PAL = {
     idle: [
       [167, 139, 250],
@@ -3341,16 +3428,51 @@ function updateAmbient() {
     thinking: { gain: 2, speed: 2.4, amp: 0.8, spread: 1.15 },
     tool: { gain: 1.3, speed: 1.5, amp: 0.55, spread: 1.02 },
   };
+  const layers = Array.from(root.querySelectorAll(".ambient-layer"));
+  const coarse = matchMedia("(pointer: coarse)").matches;
+  let pauseUntil = 0;
+  if (coarse) {
+    const markInteracting = () => {
+      pauseUntil = performance.now() + 300;
+    };
+    for (const name of ["touchstart", "touchmove", "wheel"]) {
+      window.addEventListener(name, markInteracting, {
+        passive: true,
+        capture: true,
+      });
+    }
+  }
   const col = PAL.idle.map((x) => x.slice());
   const W = { idle: 1, thinking: 0, tool: 0 };
+  const BG = { idle: 1, thinking: 0, tool: 0 };
   const cur = { gain: 1, speed: 1, amp: 0.4, spread: 1 };
-  const SIN = [1, 2, 3, 5, 7, 10].map((k, i) => ({
-    k,
-    i,
-    a: 1 / k ** 0.7,
-    w: (0.12 + Math.random() * 0.3) * (Math.random() < 0.5 ? -1 : 1),
-    p: Math.random() * TAU,
-  }));
+  const SIN = [1, 2, 3, 5, 7, 10].map((k, i) => {
+    const sinTable = new Float32Array(N);
+    const cosTable = new Float32Array(N);
+    for (let n = 0; n < N; n++) {
+      const base = k * (n / N) * TAU;
+      sinTable[n] = Math.sin(base);
+      cosTable[n] = Math.cos(base);
+    }
+    return {
+      k,
+      i,
+      a: 1 / k ** 0.7,
+      w: (0.12 + Math.random() * 0.3) * (Math.random() < 0.5 ? -1 : 1),
+      p: Math.random() * TAU,
+      sinTable,
+      cosTable,
+    };
+  });
+  const POINT_COS = new Float32Array(N + 1);
+  const POINT_SIN = new Float32Array(N + 1);
+  for (let n = 0; n <= N; n++) {
+    const angle = ((n % N) / N) * TAU;
+    POINT_COS[n] = Math.cos(angle);
+    POINT_SIN[n] = Math.sin(angle);
+  }
+  const RING_EDGE = new Float32Array(L);
+  for (let j = 1; j <= L; j++) RING_EDGE[j - 1] = (j / L) ** 1.5;
   const norm = SIN.reduce((n, x) => n + x.a, 0);
   const d = new Float32Array(N);
   const g = (x, w) => Math.exp(-((x / w) ** 2));
@@ -3358,7 +3480,8 @@ function updateAmbient() {
     kv = 0,
     t = 0,
     last = performance.now(),
-    pulse = 0;
+    pulse = 0,
+    drawCount = 0;
 
   function resize() {
     const scale = Math.max(
@@ -3383,10 +3506,15 @@ function updateAmbient() {
       { duration: 1900, easing: "cubic-bezier(0.16, 1, 0.3, 1)" },
     ).onfinish = () => r.remove();
   }
+  let lastRingAt = 0;
+  const ringMinInterval = coarse ? 900 : 220;
   window.ambientKick = reduce
     ? () => {}
     : (k) => {
         kv += 4 * k;
+        const now = performance.now();
+        if (now - lastRingAt < ringMinInterval) return;
+        lastRingAt = now;
         ring(k);
       };
 
@@ -3397,6 +3525,12 @@ function updateAmbient() {
       W[k] += ((k === st ? 1 : 0) - W[k]) * Math.min(1, dt * 1.8);
     const m = MODE[st],
       ease = 1 - Math.exp(-dt * 1.2);
+    for (const k in BG)
+      BG[k] += ((k === st ? 1 : 0) - BG[k]) * ease;
+    if ((drawCount++ & 1) === 0) {
+      for (const layer of layers)
+        layer.style.opacity = (BG[layer.dataset.state] || 0).toFixed(3);
+    }
     for (const k in cur) cur[k] += (m[k] - cur[k]) * ease;
     PAL[st].forEach((tc, i) => {
       for (let j = 0; j < 3; j++) col[i][j] += (tc[j] - col[i][j]) * ease;
@@ -3426,6 +3560,7 @@ function updateAmbient() {
     c.clearRect(0, 0, W_, H_);
     c.globalCompositeOperation = "lighter";
     c.globalAlpha = alpha;
+    const ampD = cur.amp;
     for (let i = 0; i < 3; i++) {
       const tau = (i - 1) * 1.1,
         scl = 1 + (i - 1) * 0.12;
@@ -3437,21 +3572,27 @@ function updateAmbient() {
           (1 + 0.4 * Math.sin(t * 0.2 + h.i * 1.7)) *
           1.6;
         const phs = h.p - h.w * cur.speed * tau;
+        const phaseSin = Math.sin(phs);
+        const phaseCos = Math.cos(phs);
+        const waveSin = h.sinTable;
+        const waveCos = h.cosTable;
         for (let n = 0; n < N; n++)
-          d[n] += amp * Math.sin(h.k * (n / N) * TAU + phs);
+          d[n] += amp * (waveSin[n] * phaseCos + waveCos[n] * phaseSin);
       }
       c.fillStyle = rgb(col[i]);
-      for (let j = 1; j <= L; j++) {
-        const f = j / L,
-          ff = f ** 1.5;
+      for (let j = 0; j < L; j++) {
+        const edge = sp * scl * RING_EDGE[j];
+        const baseR = R * (1 + edge);
+        const scaleD = R * edge * ampD;
         c.beginPath();
-        for (let n = 0; n <= N; n++) {
-          const a = ((n % N) / N) * TAU,
-            r = R * (1 + sp * scl * ff * (1 + cur.amp * d[n % N]));
-          const x = cx + r * Math.cos(a),
-            y = cy + r * Math.sin(a);
-          n ? c.lineTo(x, y) : c.moveTo(x, y);
+        let radius = baseR + scaleD * d[0];
+        c.moveTo(cx + radius * POINT_COS[0], cy + radius * POINT_SIN[0]);
+        for (let n = 1; n < N; n++) {
+          radius = baseR + scaleD * d[n];
+          c.lineTo(cx + radius * POINT_COS[n], cy + radius * POINT_SIN[n]);
         }
+        radius = baseR + scaleD * d[0];
+        c.lineTo(cx + radius * POINT_COS[N], cy + radius * POINT_SIN[N]);
         c.fill();
       }
     }
@@ -3495,21 +3636,45 @@ function updateAmbient() {
     c.arc(cx, cy, R, 0, TAU);
     c.fill();
   }
-  let raf = 0;
+  let raf = 0,
+    timer = 0;
+  function nextDelay() {
+    const st = document.body.dataset.ambient || "idle";
+    const interval =
+      st === "idle" ? FRAME_INTERVAL_IDLE_MS : FRAME_INTERVAL_ACTIVE_MS;
+    return Math.max(4, interval - 16);
+  }
+  function schedule() {
+    const now = performance.now();
+    const wait =
+      now < pauseUntil ? Math.max(16, pauseUntil - now) : nextDelay();
+    timer = setTimeout(() => {
+      timer = 0;
+      raf = requestAnimationFrame(frame);
+    }, wait);
+  }
   function frame(now) {
-    const dt = Math.max(0.001, Math.min((now - last) / 1000, 0.05));
+    raf = 0;
+    if (now < pauseUntil) {
+      last = now;
+      schedule();
+      return;
+    }
+    const dt = Math.max(0.001, Math.min((now - last) / 1000, 0.1));
     last = now;
     draw(dt);
-    raf = requestAnimationFrame(frame);
+    schedule();
   }
   resize();
   if (!reduce) raf = requestAnimationFrame(frame);
   document.addEventListener("visibilitychange", () => {
     if (reduce) return;
     if (document.hidden) {
-      cancelAnimationFrame(raf);
+      if (raf) cancelAnimationFrame(raf);
       raf = 0;
-    } else if (!raf) {
+      if (timer) clearTimeout(timer);
+      timer = 0;
+    } else if (!raf && !timer) {
       last = performance.now();
       raf = requestAnimationFrame(frame);
     }
@@ -4408,6 +4573,7 @@ function flushReplay() {
 }
 
 const REDUCE = matchMedia("(prefers-reduced-motion: reduce)").matches;
+const FAST_ENTRANCE = matchMedia("(pointer: coarse)").matches;
 const EASE_OUT = "cubic-bezier(0.22, 1, 0.36, 1)";
 const EASE_IN = "cubic-bezier(0.65, 0, 0.35, 1)";
 
@@ -4581,7 +4747,8 @@ function isAtBottom() {
 }
 
 function scrollToBottom() {
-  chat.scrollTop = chat.scrollHeight;
+  const target = chat.scrollHeight - chat.clientHeight;
+  if (chat.scrollTop !== target) chat.scrollTop = target;
 }
 
 function append(element) {
@@ -5077,7 +5244,7 @@ function expandToolRun(run) {
     });
   }
   updateToolRunThinking();
-  if (stick) followBottom(900);
+  if (stick) followBottom(900, true);
 }
 
 function collapseToolRun(run) {
@@ -5136,7 +5303,7 @@ function collapseToolRun(run) {
     wrap.classList.add("collapsed");
   }
   updateToolRunThinking();
-  if (stick) followBottom(700);
+  if (stick) followBottom(700, true);
 }
 
 function placeToolRow(row) {
@@ -5176,7 +5343,9 @@ function addToolRow(event) {
     '<span class="tool-icon">' +
     icon +
     "</span>" +
-    '<span class="tool-text"></span>';
+    '<span class="tool-text"></span>' +
+    '<span class="tool-sheen" aria-hidden="true"></span>' +
+    '<span class="tool-flash" aria-hidden="true"></span>';
   row.querySelector(".tool-text").textContent = toolEventText(event);
   runningToolRow = row;
   if (!replaying) Sfx.beginToolWait();
@@ -5185,7 +5354,11 @@ function addToolRow(event) {
 
 let followUntil = 0,
   following = false;
-function followBottom(ms) {
+function followBottom(ms, animated) {
+  if (FAST_ENTRANCE && !animated) {
+    scrollToBottom();
+    return;
+  }
   followUntil = Math.max(followUntil, performance.now() + ms);
   if (following) return;
   following = true;
@@ -5214,6 +5387,12 @@ const boxOf = (el, cs) => ({
 function growIn(el, delay) {
   if (replaying || !el.isConnected) return;
   el.classList.add("entering");
+  if (FAST_ENTRANCE) {
+    requestAnimationFrame(() =>
+      requestAnimationFrame(() => el.classList.remove("entering")),
+    );
+    return;
+  }
   if (REDUCE || !el.getBoundingClientRect().height) {
     /* No motion (reduced motion, or nothing to reveal): still render
        the element for real for one painted frame. Dropping .entering
@@ -5368,7 +5547,7 @@ function toggleDetail(row) {
   row.parentNode.insertBefore(detail, row.nextSibling);
   growIn(detail);
   const stick = isAtBottom();
-  if (stick) followBottom(700);
+  if (stick) followBottom(700, true);
 }
 
 function fitInput() {
@@ -6052,11 +6231,20 @@ function addCompactionRow(event) {
 let statusHideTimer = null;
 
 function setStatus(kind, label) {
-  statusDot.className = "status-dot " + kind;
+  const dotClass = "status-dot " + kind;
+  if (
+    statusRow.parentNode === chat &&
+    !statusRow.classList.contains("leaving") &&
+    statusDot.className === dotClass &&
+    statusLabel.textContent === label
+  ) {
+    return;
+  }
+  statusDot.className = dotClass;
   const widthBefore =
     statusRow.parentNode === chat ? statusRow.getBoundingClientRect().width : 0;
   statusLabel.textContent = label;
-  if (widthBefore && !REDUCE && !replaying) {
+  if (widthBefore && !REDUCE && !FAST_ENTRANCE && !replaying) {
     const widthAfter = statusRow.getBoundingClientRect().width;
     if (widthAfter !== widthBefore) {
       statusRow.animate(
@@ -6081,6 +6269,17 @@ function setStatus(kind, label) {
       if (stick) followBottom(700);
     }
   } else if (statusRow.parentNode === chat) {
+    if (FAST_ENTRANCE) {
+      if (statusHideTimer) {
+        clearTimeout(statusHideTimer);
+        statusHideTimer = null;
+      }
+      statusRow.classList.remove("leaving");
+      cancelAnim(statusRow);
+      statusRow.style.overflow = "";
+      statusRow.remove();
+      return;
+    }
     statusRow.classList.add("leaving");
     if (!REDUCE && !statusRow._anim) {
       const cs = getComputedStyle(statusRow);

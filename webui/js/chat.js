@@ -163,6 +163,7 @@ function flushReplay() {
 }
 
 const REDUCE = matchMedia("(prefers-reduced-motion: reduce)").matches;
+const FAST_ENTRANCE = matchMedia("(pointer: coarse)").matches;
 const EASE_OUT = "cubic-bezier(0.22, 1, 0.36, 1)";
 const EASE_IN = "cubic-bezier(0.65, 0, 0.35, 1)";
 
@@ -336,7 +337,8 @@ function isAtBottom() {
 }
 
 function scrollToBottom() {
-  chat.scrollTop = chat.scrollHeight;
+  const target = chat.scrollHeight - chat.clientHeight;
+  if (chat.scrollTop !== target) chat.scrollTop = target;
 }
 
 function append(element) {
@@ -832,7 +834,7 @@ function expandToolRun(run) {
     });
   }
   updateToolRunThinking();
-  if (stick) followBottom(900);
+  if (stick) followBottom(900, true);
 }
 
 function collapseToolRun(run) {
@@ -891,7 +893,7 @@ function collapseToolRun(run) {
     wrap.classList.add("collapsed");
   }
   updateToolRunThinking();
-  if (stick) followBottom(700);
+  if (stick) followBottom(700, true);
 }
 
 function placeToolRow(row) {
@@ -931,7 +933,9 @@ function addToolRow(event) {
     '<span class="tool-icon">' +
     icon +
     "</span>" +
-    '<span class="tool-text"></span>';
+    '<span class="tool-text"></span>' +
+    '<span class="tool-sheen" aria-hidden="true"></span>' +
+    '<span class="tool-flash" aria-hidden="true"></span>';
   row.querySelector(".tool-text").textContent = toolEventText(event);
   runningToolRow = row;
   if (!replaying) Sfx.beginToolWait();
@@ -940,7 +944,11 @@ function addToolRow(event) {
 
 let followUntil = 0,
   following = false;
-function followBottom(ms) {
+function followBottom(ms, animated) {
+  if (FAST_ENTRANCE && !animated) {
+    scrollToBottom();
+    return;
+  }
   followUntil = Math.max(followUntil, performance.now() + ms);
   if (following) return;
   following = true;
@@ -969,6 +977,12 @@ const boxOf = (el, cs) => ({
 function growIn(el, delay) {
   if (replaying || !el.isConnected) return;
   el.classList.add("entering");
+  if (FAST_ENTRANCE) {
+    requestAnimationFrame(() =>
+      requestAnimationFrame(() => el.classList.remove("entering")),
+    );
+    return;
+  }
   if (REDUCE || !el.getBoundingClientRect().height) {
     /* No motion (reduced motion, or nothing to reveal): still render
        the element for real for one painted frame. Dropping .entering
@@ -1123,7 +1137,7 @@ function toggleDetail(row) {
   row.parentNode.insertBefore(detail, row.nextSibling);
   growIn(detail);
   const stick = isAtBottom();
-  if (stick) followBottom(700);
+  if (stick) followBottom(700, true);
 }
 
 function fitInput() {
@@ -1807,11 +1821,20 @@ function addCompactionRow(event) {
 let statusHideTimer = null;
 
 function setStatus(kind, label) {
-  statusDot.className = "status-dot " + kind;
+  const dotClass = "status-dot " + kind;
+  if (
+    statusRow.parentNode === chat &&
+    !statusRow.classList.contains("leaving") &&
+    statusDot.className === dotClass &&
+    statusLabel.textContent === label
+  ) {
+    return;
+  }
+  statusDot.className = dotClass;
   const widthBefore =
     statusRow.parentNode === chat ? statusRow.getBoundingClientRect().width : 0;
   statusLabel.textContent = label;
-  if (widthBefore && !REDUCE && !replaying) {
+  if (widthBefore && !REDUCE && !FAST_ENTRANCE && !replaying) {
     const widthAfter = statusRow.getBoundingClientRect().width;
     if (widthAfter !== widthBefore) {
       statusRow.animate(
@@ -1836,6 +1859,17 @@ function setStatus(kind, label) {
       if (stick) followBottom(700);
     }
   } else if (statusRow.parentNode === chat) {
+    if (FAST_ENTRANCE) {
+      if (statusHideTimer) {
+        clearTimeout(statusHideTimer);
+        statusHideTimer = null;
+      }
+      statusRow.classList.remove("leaving");
+      cancelAnim(statusRow);
+      statusRow.style.overflow = "";
+      statusRow.remove();
+      return;
+    }
     statusRow.classList.add("leaving");
     if (!REDUCE && !statusRow._anim) {
       const cs = getComputedStyle(statusRow);

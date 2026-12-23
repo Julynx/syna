@@ -1,47 +1,18 @@
-@property --c3 {
-  syntax: "<color>";
-  inherits: true;
-  initial-value: #ffbf9f;
-}
-@property --bgA {
-  syntax: "<color>";
-  inherits: true;
-  initial-value: #b9a8ff;
-}
-@property --bgB {
-  syntax: "<color>";
-  inherits: true;
-  initial-value: #9ccfff;
-}
-
-body {
+.ambient {
   --glow: 99 102 241;
   --tp: 17%;
-  transition:
-    --bgA 2.4s ease,
-    --bgB 2.4s ease,
-    --c3 2.4s ease;
-}
-body[data-ambient="thinking"] {
-  --glow: 255 168 96;
-  --bgA: #ffa860;
-  --bgB: #ffcf7a;
-  --c3: #ff8a7a;
-}
-body[data-ambient="tool"] {
-  --glow: 91 155 255;
-  --bgA: #5b9bff;
-  --bgB: #7fd0ff;
-  --c3: #7a7cff;
-}
-
-.ambient {
   position: fixed;
   inset: 0;
   z-index: 0;
   overflow: hidden;
   pointer-events: none;
   opacity: 0.9;
+}
+.ambient-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
   background:
     radial-gradient(
       95% 75% at 12% 8%,
@@ -64,6 +35,28 @@ body[data-ambient="tool"] {
       var(--bg) 55%,
       color-mix(in srgb, var(--bgB) 8%, var(--bg))
     );
+}
+.ambient-layer[data-state="idle"] {
+  --bgA: #b9a8ff;
+  --bgB: #9ccfff;
+  --c3: #ffbf9f;
+  opacity: 1;
+}
+.ambient-layer[data-state="thinking"] {
+  --bgA: #ffa860;
+  --bgB: #ffcf7a;
+  --c3: #ff8a7a;
+}
+.ambient-layer[data-state="tool"] {
+  --bgA: #5b9bff;
+  --bgB: #7fd0ff;
+  --c3: #7a7cff;
+}
+.ambient[data-ambient="thinking"] {
+  --glow: 255 168 96;
+}
+.ambient[data-ambient="tool"] {
+  --glow: 91 155 255;
 }
 
 .field {

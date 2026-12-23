@@ -6,6 +6,7 @@ footer {
 }
 
 .composer {
+  --glow: 99 102 241;
   max-width: 880px;
   margin: 0 auto;
   display: flex;
@@ -31,39 +32,54 @@ footer {
     var(--glass-shadow);
 }
 
-@property --ang {
-  syntax: "<angle>";
-  initial-value: 0deg;
-  inherits: false;
+.composer[data-ambient="thinking"] {
+  --glow: 255 168 96;
 }
-.composer::before {
-  content: "";
+.composer[data-ambient="tool"] {
+  --glow: 91 155 255;
+}
+.composer-ring {
   position: absolute;
   inset: -1px;
   border-radius: inherit;
   padding: 1.5px;
   pointer-events: none;
+  overflow: hidden;
   opacity: 0;
   transition: opacity 0.6s ease;
-  background: conic-gradient(
-    from var(--ang),
-    transparent 0 60%,
-    rgb(var(--glow) / 0.95) 82%,
-    transparent 100%
-  );
   -webkit-mask:
     linear-gradient(#000 0 0) content-box,
     linear-gradient(#000 0 0);
   -webkit-mask-composite: xor;
   mask-composite: exclude;
-  animation: ang-spin 3.2s linear infinite;
 }
-.composer.busy::before {
+.composer-ring::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 150%;
+  aspect-ratio: 1;
+  background: conic-gradient(
+    transparent 0 60%,
+    rgb(var(--glow) / 0.95) 82%,
+    transparent 100%
+  );
+  animation: ring-spin 3.2s linear infinite;
+  animation-play-state: paused;
+}
+.composer.busy .composer-ring {
   opacity: 1;
 }
-@keyframes ang-spin {
+.composer.busy .composer-ring::before {
+  animation-play-state: running;
+}
+@keyframes ring-spin {
+  from {
+    transform: translate(-50%, -50%) rotate(0deg);
+  }
   to {
-    --ang: 360deg;
+    transform: translate(-50%, -50%) rotate(360deg);
   }
 }
 
@@ -586,7 +602,7 @@ footer {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .composer::before,
+  .composer-ring::before,
   #send-btn.pop .material-symbols-outlined,
   #allegro-btn.pop .material-symbols-outlined {
     animation: none !important;
@@ -784,5 +800,20 @@ footer {
   }
   .disclaimer {
     max-width: 1060px;
+  }
+}
+
+@media (pointer: coarse) {
+  .glass,
+  .bubble,
+  header,
+  .composer,
+  #banner,
+  .sessions-modal-backdrop,
+  .settings-modal-backdrop,
+  .rewind-modal-backdrop,
+  .bg-modal-backdrop {
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
   }
 }

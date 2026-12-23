@@ -12,6 +12,9 @@
   </head>
   <body data-ambient="idle">
     <div class="ambient" aria-hidden="true">
+      <div class="ambient-layer" data-state="idle"></div>
+      <div class="ambient-layer" data-state="thinking"></div>
+      <div class="ambient-layer" data-state="tool"></div>
       <div class="field"></div>
       <div class="grain"></div>
     </div>
@@ -141,6 +144,7 @@
 
     <footer>
       <div class="composer">
+        <div class="composer-ring" aria-hidden="true"></div>
         <button
           id="attach-btn"
           class="icon-btn"
