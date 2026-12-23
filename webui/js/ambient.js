@@ -62,7 +62,7 @@ function updateAmbient() {
     const markInteracting = () => {
       pauseUntil = performance.now() + 300;
     };
-    for (const name of ["touchstart", "touchmove", "wheel"]) {
+    for (const name of ["touchmove", "wheel"]) {
       window.addEventListener(name, markInteracting, {
         passive: true,
         capture: true,
@@ -115,9 +115,22 @@ function updateAmbient() {
       0.26,
       200 / Math.max(1, Math.min(innerWidth, innerHeight)),
     );
-    cv.width = Math.max(200, Math.round(innerWidth * scale));
-    cv.height = Math.max(200, Math.round(innerHeight * scale));
-    if (reduce) draw(0.016);
+    const width = Math.max(200, Math.round(innerWidth * scale));
+    const height = Math.max(200, Math.round(innerHeight * scale));
+    if (cv.width === width && cv.height === height) return;
+    cv.width = width;
+    cv.height = height;
+    if (reduce) {
+      draw(0.016);
+      return;
+    }
+    last = performance.now();
+    if (resizeFrame) return;
+    resizeFrame = requestAnimationFrame((now) => {
+      resizeFrame = 0;
+      last = now;
+      draw(0.016);
+    });
   }
   addEventListener("resize", resize);
 
@@ -264,7 +277,8 @@ function updateAmbient() {
     c.fill();
   }
   let raf = 0,
-    timer = 0;
+    timer = 0,
+    resizeFrame = 0;
   function nextDelay() {
     const st = document.body.dataset.ambient || "idle";
     const interval =
@@ -301,6 +315,8 @@ function updateAmbient() {
       raf = 0;
       if (timer) clearTimeout(timer);
       timer = 0;
+      if (resizeFrame) cancelAnimationFrame(resizeFrame);
+      resizeFrame = 0;
     } else if (!raf && !timer) {
       last = performance.now();
       raf = requestAnimationFrame(frame);
