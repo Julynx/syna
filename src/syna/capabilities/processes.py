@@ -69,7 +69,7 @@ SUBAGENT_DIR_ROOT = "/workspace/subagents"
 
 TIMEOUT_KILL_GRACE_S = 10
 KILL_WAIT_S = 6.0
-KILL_POLL_INTERVAL_S = 0.25
+KILL_POLL_INTERVAL_S = 0.1
 CAP_EXIT_CODE = 124
 
 # The wait_for harness deadline exceeds the tool's own wait budget by
@@ -77,7 +77,7 @@ CAP_EXIT_CODE = 124
 # over the harness stop: a wait that expires is a result, not a failure.
 WAIT_FOR_DEADLINE_SLACK_S = 10
 WAIT_FOR_MAX_S = 3600
-WAIT_FOR_POLL_INTERVAL_S = 1.0
+WAIT_FOR_POLL_INTERVAL_S = 0.25
 
 # How often the completion watcher probes the pod for exit markers.
 WATCHER_POLL_INTERVAL_S = 3.0

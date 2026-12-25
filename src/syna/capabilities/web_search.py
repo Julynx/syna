@@ -279,7 +279,7 @@ def _search_budget_error() -> ValueError:
     )
 
 
-def search(query, delay_s=2):
+def search(query, delay_s=1):
     """Return web search results for a query.
 
     Everything is searched through the stealth browser, trying DuckDuckGo
@@ -409,7 +409,7 @@ def _browser_search(query):
             )
         if index < len(_ENGINES) - 1 and _remaining_s(deadline) > 0:
             _interruptible_sleep(
-                min(random.uniform(0.5, 1.5), max(0.0, _remaining_s(deadline)))
+                min(random.uniform(0.25, 0.75), max(0.0, _remaining_s(deadline)))
             )
     if not tried:
         raise ValueError(
@@ -459,7 +459,7 @@ def _search_engine(browser: Browser, query, engine, deadline):
         )
     )
     _interruptible_sleep(
-        min(random.uniform(0.7, 1.5), max(0.0, _remaining_s(deadline)))
+        min(random.uniform(0.4, 0.8), max(0.0, _remaining_s(deadline)))
     )
     raw = browser.run(page.evaluate(extract_js))
     results = [dict(item, href=unwrap(item["href"])) for item in raw]

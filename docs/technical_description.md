@@ -2058,7 +2058,7 @@ scheme-less payloads (data:, about:) through. Config:
 
 ### `src/syna/capabilities/web_search.py`
 
-`search(query, delay_s=2)`: searches the query through the stealth browser
+`search(query, delay_s=1)`: searches the query through the stealth browser
 (Camoufox) against server-rendered endpoints, trying engines in order
 (DuckDuckGo html, DuckDuckGo lite, Bing, Mojeek) until one returns results,
 with per-engine redirect unwrapping (DuckDuckGo's `uddg=` wrapper, Bing's

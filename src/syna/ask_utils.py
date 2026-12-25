@@ -253,7 +253,7 @@ def ask_question(
     client,
     model,
     messages,
-    delay=2,
+    delay=1,
     effort=None,
     dump_path=None,
     response_format: dict | None = None,
