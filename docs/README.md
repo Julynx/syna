@@ -42,7 +42,7 @@
 
 > **Syna has patience.** She is ready for long and complex tasks. When her workspace gets cluttered, she doesn't panic, she tidies up. She uses elision, compaction, and caching to keep your bills low and make every token count.
 
-> **Syna has connections.** OpenRouter is her best friend, but she also works with OpenAI, Google Gemini, local Ollama, or any OpenAI-compatible endpoint. Pick your favorite.
+> **Syna has connections.** OpenRouter is her best friend, but she also works with Vercel AI Gateway (including Token Pass), OpenAI, Google Gemini, local Ollama, or any OpenAI-compatible endpoint. Pick your favorite.
 
 > **Syna is a star,** and she looks like one. She pulses in the background as she works, changes colors, and thinks in polytones. She knows the agent of the future shouldn't look like a gray chat.
 
@@ -156,7 +156,7 @@ No. Syna searches the web with her own browser, which is hardened to run safely 
 <details>
 <summary><b>Which models can I use?</b></summary>
 
-Any modern model with native tool calling from a supported provider: OpenRouter (recommended, most tested), OpenAI, Google Gemini, Ollama (local), or any OpenAI-compatible endpoint. We picked `~z-ai/glm-flash-latest` as the default because it's reasonably priced and has performed well in our testing.
+Any modern model with native tool calling from a supported provider: OpenRouter (recommended, most tested), Vercel AI Gateway (including Token Pass), OpenAI, Google Gemini, Ollama (local), or any OpenAI-compatible endpoint. We picked `~z-ai/glm-flash-latest` as the default because it's reasonably priced and has performed well in our testing.
 
 </details>
 

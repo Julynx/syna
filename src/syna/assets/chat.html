@@ -6124,11 +6124,10 @@ function addEventRow(text, isError) {
 /* The centered top-bar chip shows the running session's context use
    (the last request's prompt tokens) against the model's context
    window when the models list knows it ("7k / 1M"), plus the
-   session's cumulative cost, or on OpenCode Go the binding
-   allowance meter, since within the allowance the reported cost is
-   always zero. The usage event is non-persistent, so the numbers
-   clear on new chat or when the browser goes away instead of
-   replaying on reconnect. */
+   session's cumulative cost, the OpenCode Go allowance meter, or the
+   Vercel Token Pass remaining credit. The usage event is non-persistent,
+   so the numbers clear on new chat or when the browser goes away instead
+   of replaying on reconnect. */
 function formatTokens(value) {
   if (value >= 1000000) {
     const millions = value / 1000000;
@@ -6139,6 +6138,11 @@ function formatTokens(value) {
   }
   if (value >= 1000) return Math.floor(value / 1000) + "k";
   return String(value);
+}
+
+function formatResetTime(value) {
+  const reset = new Date(value);
+  return isNaN(reset.getTime()) ? value : reset.toLocaleString();
 }
 
 function updateUsageChip(event) {
@@ -6169,25 +6173,51 @@ function updateUsageChip(event) {
         : formatTokens(contextTokens),
     );
   }
-  /* On Go the event carries the binding allowance meter: within the
-     allowance every request is billed 0 to the balance, so the meter
-     replaces the dollar segment, and a hover title names the meter and
-     its reset. With Extra Usage the balance is billed again, so a
-     non-zero cost keeps its dollar segment beside the meter. */
+  /* An allowance segment carries either Go's binding meter percentage
+     or Vercel Token Pass's remaining credit. Within the Go allowance
+     every request bills 0, so its meter replaces the dollar segment
+     and a non-zero cost (Extra Usage) sits beside it. The Token Pass
+     segment shows the remaining pass credit beside the session cost. */
   const allowance = event.allowance;
   const cost = event.cost;
   let allowanceSegment = null;
   if (allowance && typeof allowance.percent === "number") {
+    const label = allowance.label || "Go";
     allowanceSegment = document.createElement("span");
-    allowanceSegment.textContent = "Go " + Math.round(allowance.percent) + "%";
+    allowanceSegment.textContent =
+      label + " " + Math.round(allowance.percent) + "%";
     if (allowance.meter && allowance.resets_at) {
-      const reset = new Date(allowance.resets_at);
+      const provider = label === "Go" ? "OpenCode Go" : label;
       allowanceSegment.title =
-        "OpenCode Go " +
+        provider +
+        " " +
         allowance.meter +
         " allowance, resets " +
-        (isNaN(reset.getTime()) ? allowance.resets_at : reset.toLocaleString());
+        formatResetTime(allowance.resets_at);
     }
+  } else if (allowance && typeof allowance.remaining === "number") {
+    const label = allowance.label || "Token Pass";
+    allowanceSegment = document.createElement("span");
+    allowanceSegment.textContent =
+      label + " $" + allowance.remaining.toFixed(2);
+    const titleParts = [];
+    if (allowance.resets_at) {
+      titleParts.push("credit, resets " + formatResetTime(allowance.resets_at));
+    }
+    if (
+      typeof allowance.window_percent === "number" &&
+      allowance.window_resets_at
+    ) {
+      titleParts.push(
+        "5-hour window " +
+          Math.round(allowance.window_percent) +
+          "% used, resets " +
+          formatResetTime(allowance.window_resets_at),
+      );
+    }
+    if (titleParts.length) allowanceSegment.title = label + " " + titleParts.join("; ");
+  }
+  if (allowanceSegment) {
     if (typeof cost === "number" && cost > 0) {
       parts.push(cost >= 0.01 ? "$" + cost.toFixed(2) : "$" + cost.toFixed(4));
     }
@@ -6366,9 +6396,12 @@ function render(event) {
     event.type !== "injected_notice" &&
     event.type !== "interaction_request" &&
     event.type !== "interaction_resolved" &&
+    event.type !== "queued_message_state" &&
+    event.type !== "queued_message_removed" &&
     event.type !== "queued_message_frozen" &&
     event.type !== "preparing" &&
     event.type !== "session_title" &&
+    event.type !== "tab_locked" &&
     event.type !== "history_done"
   ) {
     resetToolRun();

@@ -15,10 +15,11 @@ import uuid
 
 from ..ask_utils import TurnCancelled, ask_question
 from ..config import (
-    DEFAULT_MODEL,
+    default_model_for_base_url,
     get_env,
     get_logger,
     is_openrouter_base_url,
+    is_vercel_ai_gateway_base_url,
     load_request_timeout_ms,
     load_verify_log_tail_chars,
     read_asset_text,
@@ -65,22 +66,29 @@ def current_turn_cancel_event():
 def load_verifier_model() -> str | None:
     """Return the reviewer model, defaulting to the agent's own model."""
     env = get_env()
-    return env.get("VERIFIER_MODEL") or env.get("MODEL") or DEFAULT_MODEL
+    return (
+        env.get("VERIFIER_MODEL")
+        or env.get("MODEL")
+        or default_model_for_base_url(env.get("BASE_URL"))
+    )
 
 
 def load_verifier_effort() -> str | None:
     """Return the reviewer's reasoning effort (VERIFIER_MODEL_EFFORT).
 
     An explicit value is always sent. Unset, the default 'high' applies
-    on OpenRouter only: the OpenRouter-style `reasoning` object is
-    forwarded verbatim to custom BASE_URLs and strict OpenAI-compatible
-    endpoints reject it as an unknown parameter, so unset omits the field
-    there and the provider's own default applies.
+    on OpenRouter and Vercel AI Gateway, which accept the shared
+    reasoning object. Strict custom OpenAI-compatible endpoints may
+    reject the field as unknown, so unset omits it there and the
+    provider's own default applies.
     """
     value = (get_env().get("VERIFIER_MODEL_EFFORT") or "").strip().lower()
     if value:
         return value
-    if not is_openrouter_base_url(get_env().get("BASE_URL")):
+    base_url = get_env().get("BASE_URL")
+    if not (
+        is_openrouter_base_url(base_url) or is_vercel_ai_gateway_base_url(base_url)
+    ):
         return None
     return DEFAULT_VERIFIER_EFFORT
 

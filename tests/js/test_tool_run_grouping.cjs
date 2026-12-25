@@ -77,6 +77,9 @@ const INVISIBLE_EVENT_TYPES = [
   "history_rewind",
   "history_done",
   "injected_notice",
+  "queued_message_state",
+  "queued_message_removed",
+  "tab_locked",
   "tool_call",
 ];
 

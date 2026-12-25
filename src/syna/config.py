@@ -93,6 +93,7 @@ DEFAULT_POD_DOH_BOOTSTRAP_ALT = "149.112.112.10"
 # modal, and the runtime all read these; an unset .env value means the
 # default applies.
 DEFAULT_MODEL = "~z-ai/glm-flash-latest"
+DEFAULT_VERCEL_MODEL = "zai/glm-5.3-flash"
 DEFAULT_STT_MODEL = "google/chirp-3"
 DEFAULT_TTS_MODEL = "google/gemini-3.8-flash-lite-tts"
 DEFAULT_TTS_VOICE = "Kore"
@@ -101,6 +102,7 @@ DEFAULT_IMAGE_MODEL = "google/gemini-3.1-flash-image"
 DEFAULT_OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
 DEFAULT_OPENAI_BASE_URL = "https://api.openai.com/v1"
 DEFAULT_OPENCODE_GO_BASE_URL = "https://opencode.ai/inference/go/openai/v1"
+DEFAULT_VERCEL_AI_GATEWAY_BASE_URL = "https://ai-gateway.vercel.sh/v1"
 
 
 def normalize_base_url(base_url: str | None) -> str:
@@ -115,9 +117,10 @@ def normalize_base_url(base_url: str | None) -> str:
 def is_openrouter_base_url(base_url: str | None) -> bool:
     """Whether a BASE_URL value points at OpenRouter itself.
 
-    OpenRouter accepts its own top-level `reasoning` object; other
-    OpenAI-compatible endpoints may reject it as an unknown parameter,
-    so OpenRouter-only request fields are gated on this check.
+    OpenRouter-only request fields such as the top-level `cache_control`
+    opt-in are gated on this check. The shared `reasoning` object and
+    `session_id` routing field are also accepted by Vercel AI Gateway,
+    so those checks cover both endpoint families.
     """
     return normalize_base_url(base_url) == DEFAULT_OPENROUTER_BASE_URL
 
@@ -136,6 +139,33 @@ def is_opencode_go_base_url(base_url: str | None) -> bool:
     `sticky_routing_fields`.
     """
     return normalize_base_url(base_url) == DEFAULT_OPENCODE_GO_BASE_URL
+
+
+def is_vercel_ai_gateway_base_url(base_url: str | None) -> bool:
+    """Whether a BASE_URL value points at Vercel AI Gateway itself.
+
+    AI Gateway speaks the OpenAI Chat Completions format and accepts
+    two request fields that strict endpoints reject: the shared
+    top-level `reasoning` object and the top-level `session_id` field,
+    which pins each conversation to the provider holding its warm
+    prompt cache. Token Pass requests use the same endpoint and key,
+    selected by a featured model id, so nothing beyond those fields is
+    needed to route through it.
+    """
+    return normalize_base_url(base_url) == DEFAULT_VERCEL_AI_GATEWAY_BASE_URL
+
+
+def default_model_for_base_url(base_url: str | None) -> str:
+    """Return the default model for the configured endpoint family.
+
+    Vercel AI Gateway model ids differ from OpenRouter's alias
+    namespace, so an unset MODEL must resolve to a featured Token Pass
+    id there instead of the OpenRouter default. Everything else keeps
+    the historical OpenRouter default.
+    """
+    if is_vercel_ai_gateway_base_url(base_url):
+        return DEFAULT_VERCEL_MODEL
+    return DEFAULT_MODEL
 
 
 def opencode_session_headers(session_id: str | None) -> dict:
@@ -158,18 +188,22 @@ def opencode_session_headers(session_id: str | None) -> dict:
 def sticky_routing_fields(session_id: str | None) -> dict:
     """Return the request-body fields that pin provider cache routing.
 
-    OpenRouter accepts a top-level `session_id` as its sticky-routing
-    key, keeping every request of a conversation on the provider that
-    holds the warm prompt cache. OpenAI's documented equivalent is
-    `prompt_cache_key`. Strict OpenAI-compatible endpoints may reject
-    unknown top-level fields with a 400 (the same failure mode the
-    ungated `reasoning` object had), so other custom BASE_URLs get
-    neither field and rely on the providers' automatic prefix caching.
+    OpenRouter and Vercel AI Gateway accept a top-level `session_id`
+    as their sticky-routing key, keeping every request of a
+    conversation on the provider that holds the warm prompt cache.
+    OpenAI's documented equivalent is `prompt_cache_key`. Strict
+    OpenAI-compatible endpoints may reject unknown top-level fields
+    with a 400 (the same failure mode the ungated `reasoning` object
+    had), so other custom BASE_URLs get neither field and rely on the
+    providers' automatic prefix caching.
     """
     if not session_id:
         return {}
     base_url = normalize_base_url(get_env().get("BASE_URL"))
-    if base_url == DEFAULT_OPENROUTER_BASE_URL:
+    if base_url in (
+        DEFAULT_OPENROUTER_BASE_URL,
+        DEFAULT_VERCEL_AI_GATEWAY_BASE_URL,
+    ):
         return {"session_id": session_id}
     if base_url == DEFAULT_OPENAI_BASE_URL:
         return {"prompt_cache_key": session_id}
@@ -955,8 +989,10 @@ def load_subagent_tail_chars() -> int:
 
 __all__ = [
     "asset_path",
+    "default_model_for_base_url",
     "get_data_home",
     "is_opencode_go_base_url",
+    "is_vercel_ai_gateway_base_url",
     "load_browser_launch_timeout_s",
     "load_check_tail_chars",
     "load_checkpoints_enabled",

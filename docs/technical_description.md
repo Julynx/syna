@@ -29,9 +29,9 @@ file under `docs/`.
 ## 1. Overview
 
 Syna is a terminal and web AI agent that answers user requests by driving an
-LLM through an OpenAI-compatible endpoint (OpenRouter by default; OpenCode
-Go, OpenAI, Gemini's compatibility layer, a local Ollama, or any custom
-`BASE_URL`) in a native tool-calling loop. Tool schemas are
+LLM through an OpenAI-compatible endpoint (OpenRouter by default; Vercel AI
+Gateway with Token Pass, OpenCode Go, OpenAI, Gemini's compatibility layer, a
+local Ollama, or any custom `BASE_URL`) in a native tool-calling loop. Tool schemas are
 generated dynamically from `tools.py` function signatures and docstrings.
 When the model invokes tools, the agent executes the requested calls
 sequentially; the first failing call stops the batch and remaining calls are
@@ -107,8 +107,9 @@ workflows keep working unchanged.
 
 - `openrouter`: model client with configurable timeout/retry.
 - `python-dotenv`: loads `OPENROUTER_API_KEY` and model settings from `.env`.
-- `httpx`: OpenRouter audio endpoints (speech transcription and synthesis)
-  and the OpenCode Go models list and usage meters.
+- `httpx`: OpenRouter audio endpoints (speech transcription and synthesis),
+  the OpenCode Go models list and usage meters, and the Vercel AI Gateway
+  model catalog and Token Pass credit balance.
 - `bollard` (>= 0.3.0): Docker/Podman container client used for the sandbox.
   Engine bring-up is bollard's domain: endpoint discovery, the Windows
   stale-socket self-heal, and the structured `EndpointDiscoveryError` all
@@ -189,7 +190,8 @@ the stored key's exact mask (`submitted_key_is_mask`) means "keep the
 stored key", so the secret never round-trips through the browser.
 `PROVIDERS` holds
 the preset base URLs, key-page links, and
-default models (OpenRouter, OpenAI, Google Gemini, OpenCode Go, Ollama), sourced
+default models (OpenRouter, Vercel AI Gateway, OpenAI, Google Gemini,
+OpenCode Go, Ollama), sourced
 from the canonical constants in `config.py`.
 
 ## 3. Configuration
@@ -199,16 +201,16 @@ from the canonical constants in `config.py`.
 | Key                     | Purpose                                                                                                                                                                                                                                                                                                                                                              |
 | ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `OPENROUTER_API_KEY`    | API key for the configured endpoint (any OpenAI-compatible provider's key goes here; the variable name predates multi-endpoint support).                                                                                                                                                                                                                             |
-| `MODEL`                 | Main agent model (default `~z-ai/glm-flash-latest` when unset).                                                                                                                                                                                                                                                                                                      |
-| `THINKING_EFFORT`       | Reasoning effort for the main agent requests. Unset, the default `medium` applies on OpenRouter; on other endpoints unset omits the field entirely (the OpenRouter-style `reasoning` object is forwarded verbatim to custom `BASE_URL`s and strict OpenAI-compatible endpoints reject it as an unknown parameter). An explicit value is always sent to any endpoint. |
-| `BASE_URL`              | OpenAI-like endpoint URL (default `https://openrouter.ai/api/v1`; also OpenAI, Gemini's compatibility layer, OpenCode Go (`https://opencode.ai/inference/go/openai/v1`), a local Ollama, or any compatible endpoint). Image generation and the speech tools are OpenRouter-only and report themselves as not configured elsewhere. On Go, chat requests additionally carry the `x-opencode-session` header and a `syna/<version>` user agent. |
+| `MODEL`                 | Main agent model (default `~z-ai/glm-flash-latest` on OpenRouter, `zai/glm-5.3-flash` on Vercel AI Gateway, when unset).                                                                                                                                                                                                                                             |
+| `THINKING_EFFORT`       | Reasoning effort for the main agent requests. Unset, the default `medium` applies on OpenRouter and `high` applies on Vercel AI Gateway (every featured Token Pass model supports it); on other endpoints unset omits the field entirely (strict OpenAI-compatible endpoints reject it as an unknown parameter). An explicit value is always sent to any endpoint. |
+| `BASE_URL`              | OpenAI-like endpoint URL (default `https://openrouter.ai/api/v1`; also Vercel AI Gateway (`https://ai-gateway.vercel.sh/v1`, including Token Pass), OpenAI, Gemini's compatibility layer, OpenCode Go (`https://opencode.ai/inference/go/openai/v1`), a local Ollama, or any compatible endpoint). Image generation and the speech tools are OpenRouter-only and report themselves as not configured elsewhere. Vercel AI Gateway carries a top-level `session_id` for session affinity and exposes Token Pass credit through the usage chip; on Go, chat requests additionally carry the `x-opencode-session` header. Every endpoint sends a `syna/<version>` user agent. |
 | `STT_MODEL`             | Voice transcription model (default `google/chirp-3` when unset; gated by the `voice_enabled` toggle).                                                                                                                                                                                                                                                                |
 | `TTS_MODEL`             | Speech synthesis model (default `google/gemini-3.8-flash-lite-tts` when unset; gated by the `voice_enabled` toggle).                                                                                                                                                                                                                                                 |
 | `TTS_VOICE`             | Synthesis voice (default `Kore`).                                                                                                                                                                                                                                                                                                                                    |
 | `TTS_RESPONSE_FORMAT`   | Speech endpoint response format (default `pcm`; raw samples are wrapped in a WAV container server-side). Some models, e.g. OpenAI TTS, also accept `mp3`.                                                                                                                                                                                                            |
 | `IMAGE_MODEL`           | Image generation model for the `text_to_image` tool (default `google/gemini-3.1-flash-image` when unset; the tool only runs when the `image_generation_enabled` toggle is on).                                                                                                                                                                                       |
 | `VERIFIER_MODEL`        | Reviewer model for the `review_work` tool (defaults to `MODEL`, then the default model, when unset).                                                                                                                                                                                                                                                                 |
-| `VERIFIER_MODEL_EFFORT` | Reasoning effort for the reviewer request (default `high` on OpenRouter when unset; on other endpoints unset omits the field, same gate as `THINKING_EFFORT`; an explicit value is always sent).                                                                                                                                                                     |
+| `VERIFIER_MODEL_EFFORT` | Reasoning effort for the reviewer request (default `high` on OpenRouter and Vercel AI Gateway when unset; on other endpoints unset omits the field, same gate as `THINKING_EFFORT`; an explicit value is always sent).                                                                                                                                                                     |
 | `SPEECH_LANGUAGE`       | Spoken language hint for STT (default `en`).                                                                                                                                                                                                                                                                                                                         |
 
 `assets/config.json` holds all runtime settings:
@@ -329,9 +331,13 @@ temp-plus-rename; an unreadable existing config is kept as
 discarded),
 `get_project_root()`, `normalize_base_url()`
 and `is_openrouter_base_url()` (endpoint classification),
+`is_vercel_ai_gateway_base_url()` (Vercel AI Gateway and Token Pass
+endpoint classification), `default_model_for_base_url()` (endpoint-aware
+fallback when `MODEL` is unset),
 `sticky_routing_fields()` (per-endpoint-family cache-routing request
-fields: `session_id` for OpenRouter, `prompt_cache_key` for OpenAI,
-nothing for strict custom endpoints), the OpenCode Go endpoint family
+fields: `session_id` for OpenRouter and Vercel AI Gateway,
+`prompt_cache_key` for OpenAI, nothing for strict custom endpoints), the
+OpenCode Go endpoint family
 `is_opencode_go_base_url()` and `opencode_session_headers()` (the
 `x-opencode-session` header Go requires on every chat request, keyed by
 the conversation's session id), and loaders for the
@@ -602,11 +608,12 @@ prompt caching is the largest lever on cost and latency. Syna's approach,
 in four parts:
 
 1. **Routing keys per endpoint family** (`config.sticky_routing_fields`):
-   OpenRouter requests carry a top-level `session_id` (the session's
-   client id), which activates provider sticky routing from the first
-   request: every request of a conversation lands on the provider
-   holding the warm cache. OpenAI endpoints carry `prompt_cache_key`,
-   the documented equivalent. OpenCode Go routes through HTTP instead:
+   OpenRouter and Vercel AI Gateway requests carry a top-level
+   `session_id` (the session's client id), which activates provider
+   sticky routing and session affinity from the first request: every
+   request of a conversation lands on the provider holding the warm
+   cache. OpenAI endpoints carry `prompt_cache_key`, the documented
+   equivalent. OpenCode Go routes through HTTP instead:
    every chat request carries the `x-opencode-session` header
    (`config.opencode_session_headers`) with the same session id, which
    Go requires for its routing and abuse monitoring; its request body
@@ -1077,21 +1084,29 @@ the loop, `ask_utils.py` sends the model requests, and
   so inspecting a regenerated file is not treated as a repeated call.
 - **Session cache accounting**: every response's (prompt, cached, cost)
   triple accumulates through `ask_question`'s `usage_callback` (cost is
-  `None` when the endpoint does not report one — OpenRouter reports
-  `usage.cost` per response, Go reports 0 for usage within its
-  allowance, other endpoints leave it unset); on `close()`
+  `None` when the endpoint does not report one — OpenRouter and Vercel
+  AI Gateway report `usage.cost` per response, Go reports 0 for usage
+  within its allowance, other endpoints leave it unset); on `close()`
   the session logs one aggregate line (requests, prompt tokens, cached
   tokens, hit ratio, cost) as the health check for prompt-cache behavior.
   Main turn-loop requests additionally emit a `usage` event carrying the
   last request's `context_tokens` (the conversation's context size), the
-  model's resolved `context_window` (the models list on OpenRouter and
-  Go; `None` while it is unknown),
-  the session's cumulative cost, and — on Go only — the binding
-  allowance meter (`{meter, percent, resets_at}` from a cached read of
-  Go's usage endpoint, `load_go_allowance`, since within the allowance
-  the reported cost is always 0); the compaction summarizer's and
-  subagents' requests accumulate silently, so the front-end chip never
-  flashes a non-conversational number.
+  model's resolved `context_window` (the models list on OpenRouter, Go,
+  and Vercel AI Gateway; `None` while it is unknown),
+  the session's cumulative cost, plus an endpoint allowance when present:
+  Go's binding meter (`{meter, percent, resets_at}` from
+  `load_go_allowance`, since within the allowance the reported cost is
+  always 0) or Vercel Token Pass's remaining credit and optional 5-hour
+  window usage (`{label, remaining, resets_at, window_percent,
+  window_resets_at}` from a cached `GET /v1/credits` read,
+  `load_vercel_token_pass_allowance`); a transient credits fetch keeps
+  the last successful reading, while an explicit null `token_pass`
+  clears it. The typed SDK drops Vercel's `provider_metadata` extension,
+  so per-request `finalProvider` is not logged; Token Pass usage is
+  confirmed through the remaining-credit chip and the Vercel dashboard.
+  The compaction summarizer's and subagents' requests accumulate
+  silently, so the front-end chip never flashes a non-conversational
+  number.
 - **Subagent cost bubbling**: a subagent session is constructed with a
   `cost_sink` — the spawner's `report_background_cost` — and forwards
   every recorded request's cost to it as the request returns, so the
@@ -1236,14 +1251,17 @@ retry, and the pauses wait on the event so they end the moment the
 stop lands.
 When a `session_id` is given, the request-body routing fields
 are chosen per endpoint family by `sticky_routing_fields` (session_id on
-OpenRouter, prompt_cache_key on OpenAI, nothing on other custom
-endpoints), so provider-side prompt caches stay warm where the endpoint
-supports it and strict endpoints never see unknown top-level fields;
-on OpenCode Go the same id rides in the required `x-opencode-session`
-header instead (`opencode_session_headers`), and a Go-specific
-translator (`friendly_go_error`) turns known Go failures (rejected key,
-missing subscription, exhausted allowance) into short actionable
-messages while unknown errors keep their raw text. The full strategy is
+OpenRouter and Vercel AI Gateway, prompt_cache_key on OpenAI, nothing on
+other custom endpoints), so provider-side prompt caches stay warm where
+the endpoint supports it and strict endpoints never see unknown top-level
+fields; on OpenCode Go the same id rides in the required
+`x-opencode-session` header instead (`opencode_session_headers`). The
+Go-specific translator (`friendly_go_error`) turns known Go failures
+(rejected key, missing subscription, exhausted allowance) into short
+actionable messages, and `friendly_vercel_gateway_error` does the same
+for Vercel AI Gateway, including Token Pass-scoped key failures,
+exhausted Token Pass credit, and the 5-hour window limit. Unknown errors
+keep their raw text. The full strategy is
 described in [Prompt caching and prefix stability](#prompt-caching-and-prefix-stability). An
 optional `usage_callback` receives the (prompt_tokens, cached_tokens,
 cost) triple of every response, including retried attempts, for
@@ -2486,15 +2504,19 @@ drops are ignored.
   absolutely centered between the brand and the action buttons): it
   shows the running session's context use as a share of the model's
   window — "7k / 1M", the last request's prompt tokens over the real
-  context window the models list reports (OpenRouter and Go), or just
-  "7k" while the fetch is pending, after a failure, or on an endpoint
-  without one — plus the session's cumulative cost ("7k / 1M · $0.0003";
-  two decimals at $0.01 and above, four below). On OpenCode Go the
-  binding allowance meter ("Go 63%", hover-titled with the meter name
-  and its reset time) takes the cost segment's place, because within
-  the allowance every request bills 0 to the balance; with Extra Usage
-  the balance is billed again, so a non-zero cost keeps its dollar
-  segment beside the meter.
+  context window the models list reports (OpenRouter, Go, and Vercel
+  AI Gateway), or just "7k" while the fetch is pending, after a failure,
+  or on an endpoint without one. The chip also shows the session's
+  cumulative cost ("7k / 1M · $0.0003"; two decimals at $0.01 and above,
+  four below). On OpenCode Go the binding allowance meter
+  ("Go 63%", hover-titled with
+  the meter name and its reset time) takes the cost segment's place,
+  because within the allowance every request bills 0 to the balance;
+  with Extra Usage the balance is billed again, so a non-zero cost keeps
+  its dollar segment beside the meter. On Vercel AI Gateway the cached
+  Token Pass credit balance ("Token Pass $12.34", hover-titled with its
+  monthly reset time and the active 5-hour window usage) sits beside
+  the session cost.
   The chip is fed by
   `usage` events (one per main turn-loop request, plus one per
   forwarded subagent request cost — see
@@ -2840,6 +2862,16 @@ All suites are plain scripts runnable with the project venv
   survive; a completed earlier review call stays), and a `run_turn`
   end-to-end run where history gains only the call, its result, and the
   final answer, with the provider popped afterward.
+- `tests/test_vercel_ai_gateway.py`: Vercel AI Gateway and Token Pass:
+  endpoint classification, `session_id` session affinity, shared reasoning
+  defaults and Allegro's effort cap, the verifier's effort default, the
+  raw catalog fetch for context windows and image support, Token Pass error
+  translation for 401/402/403/429 variants including the real SDK
+  `ResponseValidationError`, the setup preset, config saving and setup
+  error wording, settings defaults, endpoint-aware default model fallback,
+  cached `/v1/credits` Token Pass allowance parsing with window state and
+  stale-on-failure retention, the usage event's allowance field, and
+  numeric `usage.cost` preservation without `system_fingerprint`.
 - `tests/test_paths_and_setup.py`: the filesystem layout and the setup
   wizard: bundled-asset resolution, `SYNA_HOME` override with first-run
   seeding, repo-root fallback, the endpoint-needs-key matrix, the

@@ -15,6 +15,7 @@ from .config import (
     get_env,
     get_logger,
     is_opencode_go_base_url,
+    is_vercel_ai_gateway_base_url,
     load_config,
     opencode_session_headers,
     sticky_routing_fields,
@@ -122,11 +123,11 @@ def _write_dump(dump_path: Path | None, payload: dict) -> None:
 def _usage_cost(usage) -> float | None:
     """Extract a response's cost when the endpoint reports one.
 
-    OpenRouter reports `usage.cost` per response; other endpoints leave
-    it unset. The Speakeasy client models absent fields with an UNSET
-    sentinel rather than None, so anything that is not a real number
-    becomes None. OpenCode Go reports 0 for usage within its allowance;
-    the meters live on the usage endpoint instead.
+    OpenRouter and Vercel AI Gateway report `usage.cost` per response;
+    other endpoints leave it unset. The Speakeasy client models absent
+    fields with an UNSET sentinel rather than None, so anything that is
+    not a real number becomes None. OpenCode Go reports 0 for usage
+    within its allowance; the meters live on the usage endpoint instead.
     """
     cost = getattr(usage, "cost", None)
     return cost if isinstance(cost, (int, float)) else None
@@ -181,6 +182,71 @@ def friendly_go_error(exc) -> str | None:
         return (
             "The Go allowance is reached. Wait for the reset or turn on"
             " Extra Usage in the OpenCode console."
+        )
+    return None
+
+
+def friendly_vercel_gateway_error(exc) -> str | None:
+    """Map a Vercel AI Gateway HTTP error to a short actionable message.
+
+    Returns None when the exception is not an HTTP error, the configured
+    endpoint is not Vercel AI Gateway, or the failure has no known
+    actionable shape. Covers the Token Pass-scoped key outcomes: a 403
+    for exhausted credit, non-featured models, or a team without an
+    active pass, and the 5-hour window 429.
+    """
+    if not _looks_like_http_error(exc):
+        return None
+    if not is_vercel_ai_gateway_base_url(get_env().get("BASE_URL")):
+        return None
+    status = exc.status_code
+    detail = str(getattr(exc, "body", "") or getattr(exc, "message", "") or "")
+    lowered = detail.lower()
+    if status == 401:
+        return (
+            "The endpoint rejected the API key. Check OPENROUTER_API_KEY"
+            f" in the .env file. ({detail or 'invalid credential'})"
+        )
+    if status == 402:
+        return (
+            "Vercel AI Gateway has no credit for this request. Add AI Gateway"
+            " credits in the Vercel dashboard or use a Token Pass-scoped key"
+            " with a featured Token Pass model."
+        )
+    if status == 403:
+        if (
+            "credits are used up until your next billing cycle" in lowered
+            or "token pass credits are used up" in lowered
+        ):
+            return (
+                "The Vercel Token Pass credit for this billing period is used up."
+                " Wait for the reset or switch to a standard AI Gateway key."
+            )
+        if (
+            "scoped to vercel token pass" in lowered
+            or "only be used with token pass models" in lowered
+        ):
+            return (
+                "This API key is scoped to Vercel Token Pass, which only covers"
+                " featured Token Pass models. Use a featured model or a standard"
+                " AI Gateway key."
+            )
+        if "requires an active vercel token pass" in lowered:
+            return (
+                "This Vercel AI Gateway key's team has no active Token Pass."
+                " Subscribe in the Vercel dashboard or use a standard key."
+            )
+        return f"The endpoint refused the request (HTTP 403): {detail}"
+    if status == 429:
+        if "token pass" in lowered and (
+            "5-hour" in lowered or "window limit" in lowered
+        ):
+            return (
+                "The Vercel Token Pass 5-hour window limit is used up."
+                f" Wait for the reset or upgrade to Token Pass Plus. ({detail})"
+            )
+        return (
+            f"The Vercel AI Gateway rate limit was reached. Wait and retry. ({detail})"
         )
     return None
 
@@ -278,13 +344,14 @@ def ask_question(
         response_format: Structured output format dict, or None for unconstrained output.
         accept_reply: Optional callable receiving serialized content and tool calls.
             Returning a non-None string rejects the response and raises ReplyRejected.
-        session_id: Optional OpenRouter session id. It pins provider sticky
-            routing for the conversation so provider-side prompt caches stay
-            warm across requests. The concrete request fields are chosen per
+        session_id: Optional session id. It pins provider sticky routing
+            for the conversation so provider-side prompt caches stay warm
+            across requests. The concrete request fields are chosen per
             endpoint family by `sticky_routing_fields` (session_id on
-            OpenRouter, prompt_cache_key on OpenAI, nothing elsewhere); on
-            OpenCode Go the same id rides in the required
-            `x-opencode-session` header instead (`opencode_session_headers`).
+            OpenRouter and Vercel AI Gateway, prompt_cache_key on OpenAI,
+            nothing elsewhere); on OpenCode Go the same id rides in the
+            required `x-opencode-session` header instead
+            (`opencode_session_headers`).
         tools: Optional list of tool schema dictionaries.
         tool_choice: Optional tool choice setting ('auto', 'none', or specific tool).
         usage_callback: Optional callable receiving (prompt_tokens,
@@ -423,9 +490,9 @@ def ask_question(
     except ReplyRejected:
         raise
     except Exception as exc:
-        friendly = friendly_go_error(exc)
+        friendly = friendly_go_error(exc) or friendly_vercel_gateway_error(exc)
         if friendly is not None:
-            logger.exception("Go model request failed")
+            logger.exception("Model request failed")
             print(f"\n  ! ({friendly})")
             raise RuntimeError(friendly) from exc
         logger.exception("Failed to get model response")

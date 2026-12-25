@@ -120,13 +120,33 @@ def _format_tokens(value: int) -> str:
     return str(value)
 
 
+def _format_allowance(allowance) -> str | None:
+    """Render an endpoint allowance as a percent meter or credit balance.
+
+    Go reports the binding meter as a percentage. Vercel Token Pass
+    reports the remaining pass credit in USD. Either shape carries an
+    optional label; the legacy Go shape without one still reads 'Go'.
+    """
+    if not isinstance(allowance, dict):
+        return None
+    label = allowance.get("label") or "Go"
+    percent = allowance.get("percent")
+    if isinstance(percent, (int, float)) and not isinstance(percent, bool):
+        return f"{label} {round(percent)}%"
+    remaining = allowance.get("remaining")
+    if isinstance(remaining, (int, float)) and not isinstance(remaining, bool):
+        return f"{label} ${remaining:.2f}"
+    return None
+
+
 def _format_usage(event) -> str:
     """Render one usage event like the web chip: '7k/1M ctx · $0.0003'.
 
-    On Go the binding allowance meter replaces the dollar segment —
-    within the allowance the reported cost is always 0 — and a non-zero
-    cost (Extra Usage) keeps its dollar segment beside the meter; ''
-    when there is nothing to show.
+    On Go the binding allowance meter replaces the zero dollar segment
+    within its allowance, and a non-zero cost (Extra Usage) keeps its
+    dollar segment beside the meter. On Vercel AI Gateway the Token Pass
+    remaining credit sits beside the session cost. Returns '' when there
+    is nothing to show.
     """
     parts = []
     context_tokens = event.get("context_tokens")
@@ -146,16 +166,14 @@ def _format_usage(event) -> str:
         if isinstance(cost, (int, float))
         else None
     )
-    allowance = event.get("allowance")
-    on_go = isinstance(allowance, dict) and isinstance(
-        allowance.get("percent"), (int, float)
-    )
+    allowance_text = _format_allowance(event.get("allowance"))
+    has_allowance = allowance_text is not None
     if cost_text is not None and (
-        not on_go or (isinstance(cost, (int, float)) and cost > 0)
+        not has_allowance or (isinstance(cost, (int, float)) and cost > 0)
     ):
         parts.append(cost_text)
-    if on_go:
-        parts.append(f"Go {round(allowance['percent'])}%")
+    if allowance_text is not None:
+        parts.append(allowance_text)
     return " · ".join(parts)
 
 

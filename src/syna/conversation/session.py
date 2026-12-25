@@ -1,6 +1,7 @@
 """Reusable agent session shared by the CLI and the web server."""
 
 import json
+import math
 import re
 import secrets
 import threading
@@ -25,12 +26,13 @@ from ..config import (
     ALLEGRO_TIMEOUT_SCALE,
     DEFAULT_CONTEXT_BUDGET_TOKENS,
     DEFAULT_ELIDE_KEEP_RECENT_TOKENS,
-    DEFAULT_MODEL,
+    default_model_for_base_url,
     get_env,
     get_logger,
     get_session_dump_path,
     is_opencode_go_base_url,
     is_openrouter_base_url,
+    is_vercel_ai_gateway_base_url,
     load_command_timeout_s,
     load_config,
     load_elide_images,
@@ -125,6 +127,7 @@ VALID_THINKING_EFFORTS = ("none", "minimal", "low", "medium", "high", "xhigh", "
 _EFFORT_ORDER = {effort: index for index, effort in enumerate(VALID_THINKING_EFFORTS)}
 
 DEFAULT_THINKING_EFFORT = "medium"
+DEFAULT_VERCEL_THINKING_EFFORT = "high"
 
 
 def allegro_thinking_effort(base: str | None) -> str | None:
@@ -134,9 +137,10 @@ def allegro_thinking_effort(base: str | None) -> str | None:
     a user who set none/minimal keeps it (those are faster), and custom
     endpoints with no explicit effort keep None: the reasoning object
     must not be injected where the user never opted into it. The choice
-    only applies on OpenRouter.
+    applies on OpenRouter and Vercel AI Gateway, the endpoints that
+    accept the shared top-level reasoning object.
     """
-    if not is_openrouter() or base is None:
+    if not supports_reasoning_effort() or base is None:
         return base
     if _EFFORT_ORDER[base] <= _EFFORT_ORDER["low"]:
         return base
@@ -151,15 +155,16 @@ def load_thinking_effort():
     for reasoning models that can burn large completion budgets on hidden
     reasoning (observed: single replies spending 10k+ tokens reasoning).
 
-    The default applies on OpenRouter only. The OpenRouter-style
-    `reasoning` object is forwarded verbatim to custom BASE_URLs, and
-    strict OpenAI-compatible endpoints reject it as an unknown parameter,
-    it would break endpoints that work without the field, so an unset
-    value omits it there. An explicit THINKING_EFFORT is always sent (the
-    user opted in), and non-reasoning models ignore the field.
+    OpenRouter defaults to `medium`; Vercel AI Gateway defaults to `high`,
+    which every featured Token Pass model supports (several reject
+    `medium`). Strict custom OpenAI-compatible endpoints omit the field
+    as an unknown parameter. An explicit THINKING_EFFORT is always sent
+    (the user opted in), and non-reasoning models ignore the field.
     """
     value = (get_env().get("THINKING_EFFORT") or "").strip()
     if not value:
+        if is_vercel_ai_gateway():
+            return DEFAULT_VERCEL_THINKING_EFFORT
         return DEFAULT_THINKING_EFFORT if is_openrouter() else None
     effort = value.lower()
     if effort not in VALID_THINKING_EFFORTS:
@@ -349,9 +354,9 @@ def build_prompt(allegro: bool = False):
 def load_base_url() -> str:
     """Return the OpenAI-like endpoint URL the model client talks to.
 
-    Defaults to OpenRouter; any OpenAI-compatible endpoint works (OpenAI,
-    Gemini's compatibility layer, a local Ollama), set via BASE_URL in
-    the .env file.
+    Defaults to OpenRouter; any OpenAI-compatible endpoint works (Vercel
+    AI Gateway with Token Pass, OpenAI, Gemini's compatibility layer, a
+    local Ollama), set via BASE_URL in the .env file.
     """
     return normalize_base_url(get_env().get("BASE_URL"))
 
@@ -360,9 +365,8 @@ def is_openrouter() -> bool:
     """Whether the configured endpoint is OpenRouter itself.
 
     OpenRouter-only features (image generation, speech transcription and
-    synthesis) report themselves as not configured on other endpoints,
-    and OpenRouter-only request fields (the `reasoning` object) are sent
-    only there.
+    synthesis, and the top-level `cache_control` opt-in) report
+    themselves as not configured on other endpoints.
     """
     return is_openrouter_base_url(load_base_url())
 
@@ -376,6 +380,26 @@ def is_opencode_go() -> bool:
     and image-support fetch.
     """
     return is_opencode_go_base_url(load_base_url())
+
+
+def is_vercel_ai_gateway() -> bool:
+    """Whether the configured endpoint is Vercel AI Gateway itself.
+
+    AI Gateway accepts the shared top-level `reasoning` object and the
+    top-level `session_id` body field for session affinity, and its
+    catalog and credits endpoints feed the context-window, image-support,
+    and Token Pass allowance displays.
+    """
+    return is_vercel_ai_gateway_base_url(load_base_url())
+
+
+def supports_reasoning_effort() -> bool:
+    """Whether the endpoint accepts the shared top-level reasoning object.
+
+    OpenRouter and Vercel AI Gateway both accept it. Strict custom
+    OpenAI-compatible endpoints may reject the field as unknown.
+    """
+    return is_openrouter() or is_vercel_ai_gateway()
 
 
 @lru_cache(maxsize=1)
@@ -470,23 +494,79 @@ def _load_go_model_facts(api_key: str) -> tuple[dict[str, int], dict[str, bool]]
     return lengths, image_support
 
 
+def _load_vercel_model_facts(api_key: str) -> tuple[dict[str, int], dict[str, bool]]:
+    """Fetch every Vercel AI Gateway model's context window and image support.
+
+    AI Gateway's catalog uses its own shape, not OpenRouter's: the
+    context window sits at `context_window` and input modalities are
+    bare strings such as `image` under `modalities.input`, both dropped
+    by the typed SDK, so this reads the raw JSON over plain httpx. The
+    list is public; the key is sent anyway so team availability and
+    virtual models are included. Any failure returns two empty dicts:
+    the caller caches them, so a struggling endpoint is asked once per
+    process.
+    """
+    try:
+        response = httpx.get(
+            f"{load_base_url()}/models",
+            headers={
+                "Authorization": f"Bearer {api_key}",
+                "User-Agent": _syna_user_agent(),
+            },
+            timeout=10.0,
+        )
+        if response.status_code != 200:
+            get_logger().warning(
+                "Vercel AI Gateway models endpoint answered HTTP %s;"
+                " keeping the fallback context budget",
+                response.status_code,
+            )
+            return {}, {}
+        models = response.json().get("data") or []
+    except Exception:
+        get_logger().warning(
+            "Could not fetch the Vercel AI Gateway model context lengths;"
+            " keeping the fallback context budget",
+            exc_info=True,
+        )
+        return {}, {}
+    lengths = {}
+    image_support = {}
+    for model in models:
+        if not isinstance(model, dict):
+            continue
+        model_id = model.get("id")
+        if not model_id:
+            continue
+        context = model.get("context_window")
+        if isinstance(context, int) and not isinstance(context, bool) and context > 0:
+            lengths[model_id] = context
+        modalities = model.get("modalities")
+        inputs = modalities.get("input") if isinstance(modalities, dict) else None
+        image_support[model_id] = isinstance(inputs, list) and "image" in inputs
+    return lengths, image_support
+
+
 def _load_model_facts() -> tuple[dict[str, int], dict[str, bool]]:
     """Fetch every configured model's context window and image support.
 
-    OpenRouter's SDK list and Go's raw catalog both feed the same two
-    dicts. Returns (context lengths, image-input support) keyed by model
-    id. Length entries with a missing, non-integer, or non-positive
-    context_length are dropped - a bogus value would misplace the
-    compaction trigger. Models without an input-modalities list are
-    recorded as not accepting images. Any failure returns two empty
-    dicts: the caller caches them, so a struggling endpoint is asked
-    once per process, not on every session.
+    OpenRouter's SDK list and the raw Go and Vercel AI Gateway catalogs
+    feed the same two dicts. Returns (context lengths, image-input
+    support) keyed by model id. Length entries with a missing,
+    non-integer, or non-positive context length are dropped: a bogus
+    value would misplace the compaction trigger. Models without an input
+    modalities list are recorded as not accepting images. Any failure
+    returns two empty dicts: the caller caches them, so a struggling
+    endpoint is asked once per process, not on every session.
     """
     api_key = get_env().get("OPENROUTER_API_KEY")
     if not api_key:
         return {}, {}
-    if is_opencode_go_base_url(load_base_url()):
+    base_url = load_base_url()
+    if is_opencode_go_base_url(base_url):
         return _load_go_model_facts(api_key)
+    if is_vercel_ai_gateway_base_url(base_url):
+        return _load_vercel_model_facts(api_key)
     try:
         client = OpenRouter(
             api_key=api_key, server_url=load_base_url(), timeout_ms=10000
@@ -516,7 +596,7 @@ def _load_model_facts() -> tuple[dict[str, int], dict[str, bool]]:
 
 
 def _load_context_lengths() -> dict[str, int]:
-    """Fetch every OpenRouter model's context window via the SDK."""
+    """Fetch every configured model's context window from its catalog."""
     return _load_model_facts()[0]
 
 
@@ -531,13 +611,17 @@ def ensure_context_fetch():
 
     Non-blocking: the calling thread returns immediately, the result
     lands in the module cache when it arrives, and sessions pick it up
-    on their next turn. OpenRouter and Go endpoints use the list (Go's
-    also feeds the image-support lookup), so other endpoints never
-    start the thread.
+    on their next turn. OpenRouter, Go, and Vercel AI Gateway endpoints
+    use the list (the raw catalogs also feed the image-support lookup),
+    so other endpoints never start the thread.
     """
     global _context_fetch_started
     endpoint = load_base_url()
-    if not (is_openrouter_base_url(endpoint) or is_opencode_go_base_url(endpoint)):
+    if not (
+        is_openrouter_base_url(endpoint)
+        or is_opencode_go_base_url(endpoint)
+        or is_vercel_ai_gateway_base_url(endpoint)
+    ):
         return
     with _context_fetch_lock:
         if _context_fetch_started:
@@ -688,6 +772,114 @@ def load_go_allowance() -> dict | None:
         if binding is not None:
             _go_allowance_cache = binding
         return _go_allowance_cache
+
+
+VERCEL_ALLOWANCE_TIMEOUT_S = 2.5
+VERCEL_ALLOWANCE_TTL_S = 60.0
+
+_vercel_allowance_cache: dict | None = None
+_vercel_allowance_fetched_at = 0.0
+_vercel_allowance_lock = threading.Lock()
+
+
+def _parse_credit_amount(value) -> float | None:
+    """Parse a credits API decimal string or number into a finite float."""
+    if isinstance(value, bool) or value is None:
+        return None
+    try:
+        amount = float(value)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(amount):
+        return None
+    return amount
+
+
+def _fetch_vercel_token_pass_allowance(
+    api_key: str,
+) -> tuple[bool, dict | None]:
+    """GET Vercel AI Gateway credits and reduce them to the Token Pass state.
+
+    Returns (definitive, allowance). Definitive is True when the response
+    was read successfully, including an explicit "no active Token Pass"
+    null, and False on transport, HTTP, or malformed-balance failures so
+    the caller can keep its previous reading. The allowance carries the
+    remaining pass credit, its reset time, and when active the fixed
+    5-hour window percentage and reset time from the $5 plan.
+    """
+    try:
+        response = httpx.get(
+            f"{load_base_url()}/credits",
+            headers={
+                "Authorization": f"Bearer {api_key}",
+                "User-Agent": _syna_user_agent(),
+            },
+            timeout=VERCEL_ALLOWANCE_TIMEOUT_S,
+        )
+        if response.status_code != 200:
+            get_logger().warning(
+                "Vercel AI Gateway credits endpoint answered HTTP %s;"
+                " omitting the allowance",
+                response.status_code,
+            )
+            return False, None
+        payload = response.json()
+    except Exception:
+        get_logger().warning(
+            "Could not fetch the Vercel Token Pass allowance; omitting the allowance",
+            exc_info=True,
+        )
+        return False, None
+    if not isinstance(payload, dict):
+        return False, None
+    token_pass = payload.get("token_pass")
+    if token_pass is None:
+        return True, None
+    if not isinstance(token_pass, dict):
+        return False, None
+    remaining = _parse_credit_amount(token_pass.get("remaining"))
+    if remaining is None or remaining < 0:
+        return False, None
+    allowance = {
+        "label": "Token Pass",
+        "remaining": remaining,
+        "resets_at": token_pass.get("resets_at"),
+    }
+    window = token_pass.get("window")
+    if isinstance(window, dict):
+        limit = _parse_credit_amount(window.get("limit"))
+        used = _parse_credit_amount(window.get("used"))
+        if limit is not None and used is not None and limit > 0 and used >= 0:
+            allowance["window_percent"] = round(used / limit * 100, 1)
+            allowance["window_resets_at"] = window.get("resets_at")
+    return True, allowance
+
+
+def load_vercel_token_pass_allowance() -> dict | None:
+    """Return the Vercel Token Pass balance, cached for one TTL.
+
+    None off Vercel AI Gateway, without a key, for teams without an
+    active Token Pass, or while no reading has succeeded yet. Every
+    attempt waits out the TTL, so a failing endpoint is asked at most
+    once per TTL instead of once per request. A transient failure keeps
+    the last successful reading; an explicit no-pass answer clears it.
+    """
+    global _vercel_allowance_cache, _vercel_allowance_fetched_at
+    if not is_vercel_ai_gateway():
+        return None
+    now = time.monotonic()
+    with _vercel_allowance_lock:
+        if now - _vercel_allowance_fetched_at < VERCEL_ALLOWANCE_TTL_S:
+            return _vercel_allowance_cache
+    api_key = get_env().get("OPENROUTER_API_KEY")
+    if not api_key:
+        return None
+    definitive, allowance = _fetch_vercel_token_pass_allowance(api_key)
+    with _vercel_allowance_lock:
+        _vercel_allowance_fetched_at = now
+        if definitive:
+            _vercel_allowance_cache = allowance
+        return _vercel_allowance_cache
 
 
 def model_accepts_images(model: str | None) -> bool | None:
@@ -1505,10 +1697,13 @@ class AgentSession:
                 "context_window": self._last_context_window,
                 "cost": self._usage_totals["cost"],
             }
-        allowance = load_go_allowance() if is_opencode_go() else None
+        if is_opencode_go():
+            allowance = load_go_allowance()
+        elif is_vercel_ai_gateway():
+            allowance = load_vercel_token_pass_allowance()
+        else:
+            allowance = None
         if allowance is not None:
-            # Go bills allowance, not balance: within the limits cost is
-            # always 0, so the chip renders the binding meter instead.
             event["allowance"] = allowance
         return event
 
@@ -2626,5 +2821,7 @@ class AgentSession:
             )
 
     def _require_model(self):
-        model = get_env().get("MODEL") or DEFAULT_MODEL
-        return model
+        env = get_env()
+        return (env.get("MODEL") or "").strip() or default_model_for_base_url(
+            env.get("BASE_URL")
+        )

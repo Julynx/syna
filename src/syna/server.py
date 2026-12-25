@@ -71,6 +71,7 @@ from .config import (
     DEFAULT_TTS_VOICE,
     DEFAULT_VOICE_ENABLED,
     asset_path,
+    default_model_for_base_url,
     get_data_home,
     get_env,
     get_logger,
@@ -81,6 +82,7 @@ from .config import (
 )
 from .conversation.session import (
     DEFAULT_CONTEXT_BUDGET_TOKENS,
+    DEFAULT_VERCEL_THINKING_EFFORT,
     AgentSession,
     resolve_context_budget,
     shared_file_metadata,
@@ -326,7 +328,8 @@ class SessionRecord:
             persist_outputs=True,
             session_id=self.chat_id,
             context_budget_tokens=resolve_context_budget(
-                get_env().get("MODEL") or DEFAULT_MODEL
+                (get_env().get("MODEL") or "").strip()
+                or default_model_for_base_url(get_env().get("BASE_URL"))
             ),
         )
         if self.store is not None:
@@ -2487,12 +2490,30 @@ def get_settings():
     """Return all current settings, recommended defaults, and provider presets."""
     env = dotenv_values(get_data_home() / ".env")
     runtime_cfg = load_config()
+    current_base = (env.get("BASE_URL") or "").strip()
+    detected_provider = "openrouter"
+    if current_base:
+        for p_key, p_val in setup.PROVIDERS.items():
+            if p_val["base_url"].rstrip("/") == current_base.rstrip("/"):
+                detected_provider = p_key
+                break
+        else:
+            detected_provider = "custom"
+    provider_preset = setup.PROVIDERS.get(detected_provider)
     defaults = {
         "provider": "openrouter",
         "api_key": "",
-        "base_url": "https://openrouter.ai/api/v1",
-        "model": DEFAULT_MODEL,
-        "thinking_effort": "medium",
+        "base_url": (
+            provider_preset["base_url"]
+            if provider_preset
+            else "https://openrouter.ai/api/v1"
+        ),
+        "model": provider_preset["model"] if provider_preset else DEFAULT_MODEL,
+        "thinking_effort": (
+            DEFAULT_VERCEL_THINKING_EFFORT
+            if detected_provider == "vercel"
+            else "medium"
+        ),
         "verifier_model": "",
         "verifier_model_effort": "high",
         "stt_model": DEFAULT_STT_MODEL,
@@ -2512,15 +2533,6 @@ def get_settings():
         "checkpoints_enabled": False,
         "tool_permissions": dict(DEFAULT_TOOL_PERMISSIONS),
     }
-    current_base = (env.get("BASE_URL") or "").strip()
-    detected_provider = "openrouter"
-    if current_base:
-        for p_key, p_val in setup.PROVIDERS.items():
-            if p_val["base_url"].rstrip("/") == current_base.rstrip("/"):
-                detected_provider = p_key
-                break
-        else:
-            detected_provider = "custom"
 
     return {
         "env": {

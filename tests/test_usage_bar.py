@@ -184,6 +184,55 @@ def test_format_usage_mirrors_the_web_chip():
         )
         == "7k ctx · $0.50 · Go 63%"
     )
+    assert (
+        ask._format_usage(
+            {
+                "type": "usage",
+                "context_tokens": 7000,
+                "context_window": None,
+                "cost": 0.02,
+                "allowance": {
+                    "label": "Token Pass",
+                    "remaining": 12.34,
+                    "resets_at": "x",
+                },
+            }
+        )
+        == "7k ctx · $0.02 · Token Pass $12.34"
+    )
+    assert (
+        ask._format_usage(
+            {
+                "type": "usage",
+                "context_tokens": 7000,
+                "context_window": None,
+                "cost": 0.0,
+                "allowance": {
+                    "label": "Token Pass",
+                    "remaining": 0.0,
+                    "resets_at": "x",
+                },
+            }
+        )
+        == "7k ctx · Token Pass $0.00"
+    )
+    assert (
+        ask._format_usage(
+            {
+                "type": "usage",
+                "context_tokens": 7000,
+                "context_window": None,
+                "cost": 0.0,
+                "allowance": {
+                    "label": "Token Pass",
+                    "percent": 40,
+                    "meter": "monthly",
+                    "resets_at": "x",
+                },
+            }
+        )
+        == "7k ctx · Token Pass 40%"
+    )
     print("PASS the renderer matches the chip across endpoints")
 
 

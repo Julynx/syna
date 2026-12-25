@@ -30,6 +30,9 @@ from .config import (
     DEFAULT_STT_MODEL,
     DEFAULT_TTS_MODEL,
     DEFAULT_TTS_VOICE,
+    DEFAULT_VERCEL_AI_GATEWAY_BASE_URL,
+    DEFAULT_VERCEL_MODEL,
+    default_model_for_base_url,
     get_data_home,
     load_auto_update_enabled,
     load_config,
@@ -91,6 +94,18 @@ PROVIDERS = {
         "model": "glm-5.3-flash",
         "needs_key": True,
         "key_prefix": "oc_sk_",
+    },
+    "vercel": {
+        "name": "Vercel AI Gateway",
+        "label": "Vercel AI Gateway (Token Pass \u00b7 open models)",
+        "base_url": DEFAULT_VERCEL_AI_GATEWAY_BASE_URL,
+        "keys_url": (
+            "https://vercel.com/d?to=%2F%5Bteam%5D%2F%7E%2Fai-gateway"
+            "%2Fapi-keys&title=AI+Gateway+API+Keys"
+        ),
+        "model": DEFAULT_VERCEL_MODEL,
+        "needs_key": True,
+        "key_prefix": "vck_",
     },
     "ollama": {
         "name": "Ollama (local)",
@@ -396,8 +411,8 @@ def config_status() -> dict:
     """
     env = dotenv_values(get_data_home() / ".env")
     api_key = (env.get("OPENROUTER_API_KEY") or "").strip()
-    model = (env.get("MODEL") or "").strip() or DEFAULT_MODEL
     base_url = (env.get("BASE_URL") or "").strip()
+    model = (env.get("MODEL") or "").strip() or default_model_for_base_url(base_url)
     stt_model = (env.get("STT_MODEL") or "").strip()
     tts_model = (env.get("TTS_MODEL") or "").strip()
     tts_voice = (env.get("TTS_VOICE") or "").strip()
@@ -466,6 +481,11 @@ def _compute_setup_incomplete() -> bool:
     return not is_unleashed() and not detect_engine().found
 
 
+def _endpoint_error_raw(exc: Exception) -> str:
+    """Return the provider response body when present, else the exception text."""
+    return str(getattr(exc, "body", "") or exc)
+
+
 def _friendly_endpoint_error(detail: str) -> str:
     """Translate a provider rejection into short, actionable guidance.
 
@@ -481,12 +501,44 @@ def _friendly_endpoint_error(detail: str) -> str:
             "your OpenCode Go subscription; subscribe in the OpenCode"
             " console and try again."
         )
+    if "token pass" in lowered:
+        if "credits are used up" in lowered or "billing cycle" in lowered:
+            return (
+                "your Vercel Token Pass credit; wait for the reset or use a"
+                " standard AI Gateway key."
+            )
+        if (
+            "scoped to vercel token pass" in lowered
+            or "only be used with token pass models" in lowered
+        ):
+            return (
+                "the model or key scope; Token Pass-scoped keys only work"
+                " with featured Token Pass models."
+            )
+        if "requires an active vercel token pass" in lowered:
+            return (
+                "your Vercel Token Pass subscription; subscribe in the"
+                " Vercel dashboard and try again."
+            )
+        if "5-hour" in lowered and "limit" in lowered:
+            return (
+                "the Vercel Token Pass 5-hour window; wait for the reset or"
+                " upgrade to Token Pass Plus."
+            )
+    if "no positive credit balance" in lowered or "ai gateway credit" in lowered:
+        return (
+            "your Vercel AI Gateway credit balance; add credits in the"
+            " Vercel dashboard and try again."
+        )
     rejected_markers = (
         "missing authentication header",
+        "missing authorization header",
         "no auth credentials",
         "invalid api key",
         "api key not valid",
         "invalid credential",
+        "authentication_error",
+        "vercel credential",
         "invalid_request_error",
     )
     if any(marker in lowered for marker in rejected_markers) or " 401" in lowered:
@@ -533,7 +585,9 @@ def sanity_check() -> dict:
     from .conversation.session import create_model_client, load_base_url
 
     get_env.cache_clear()
-    model = (get_env().get("MODEL") or "").strip() or DEFAULT_MODEL
+    model = (get_env().get("MODEL") or "").strip() or default_model_for_base_url(
+        load_base_url()
+    )
     try:
         with create_model_client() as client:
             client.chat.send(
@@ -549,7 +603,7 @@ def sanity_check() -> dict:
             "detail": f"{load_base_url()} answered via {model}",
         }
     except Exception as exc:
-        raw = f"{exc}"
+        raw = _endpoint_error_raw(exc)
         entry = {"ok": False, "detail": _friendly_endpoint_error(raw)}
         if entry["detail"] != raw:
             entry["raw"] = raw
@@ -564,7 +618,9 @@ def _sanity_check_endpoint() -> dict:
 
     get_env.cache_clear()
     try:
-        model = (get_env().get("MODEL") or "").strip() or DEFAULT_MODEL
+        model = (get_env().get("MODEL") or "").strip() or default_model_for_base_url(
+            load_base_url()
+        )
         with create_model_client() as client:
             client.chat.send(
                 model=model,
@@ -573,7 +629,7 @@ def _sanity_check_endpoint() -> dict:
                 http_headers=opencode_session_headers("syna-setup-check") or None,
             )
     except Exception as exc:
-        raw = f"{exc}"
+        raw = _endpoint_error_raw(exc)
         endpoint = {"ok": False, "detail": _friendly_endpoint_error(raw)}
         if endpoint["detail"] != raw:
             endpoint["raw"] = raw
