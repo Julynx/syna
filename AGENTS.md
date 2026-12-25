@@ -12,3 +12,8 @@
 - Do not open a pull request for `feature/remote-phone-access`.
 - If a request is ambiguous about which branch to use, default to `main` and
   ask before touching `feature/remote-phone-access`.
+
+## Documentation
+
+- Read `docs/technical_description.md` before planning every set of changes,
+  and update it after implementing every set of changes.
